@@ -274,6 +274,7 @@ class _NewCategoryState extends State<NewCategory> with Saving {
 
 class Accounts extends StatelessWidget {
   const Accounts({
+    required this.transfer,
     super.key,
     required this.groups,
     required this.accounts,
@@ -282,6 +283,7 @@ class Accounts extends StatelessWidget {
   final List<String> groups;
   final List<RowData> accounts;
   final ValueChanged<String> add;
+  final VoidCallback transfer;
   int sum(Iterable<RowData> list) =>
       list.fold(0, (v, r) => v + (r['balance'] as int));
   @override
@@ -309,6 +311,7 @@ class Accounts extends StatelessWidget {
       for (final g in groups)
         group(context, g, accounts.where((a) => a['bucket'] == g)),
       gap(),
+      TextButton(onPressed: transfer, child: const Text('本地迁移')),
     ],
   );
   Widget group(BuildContext c, String g, Iterable<RowData> rows) => Column(

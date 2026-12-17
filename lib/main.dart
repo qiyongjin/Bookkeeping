@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
+import 'backup.dart';
 import 'ui.dart';
 import 'theme.dart';
 import 'management.dart';
@@ -131,6 +133,55 @@ class _HomeState extends State<Home> {
       open(NewAccount(db: db!, groups: groups, group: group));
   int income = 0;
 
+  Future<void> transfer() async {
+    final action = await choose(context, '本地迁移 · 文件未加密', {
+      0: '导出备份',
+      1: '导入轻记备份',
+    });
+    if (!mounted || action == null) return;
+    try {
+      if (action == 0) {
+        final saved = await FilePicker.saveFile(
+          fileName: '轻记-${date(DateTime.now())}.json',
+          mimeType: 'application/json',
+          bytes: await exportBook(db!),
+        );
+        if (mounted && saved != null) message(context, '已导出');
+        return;
+      }
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (files.isEmpty || !mounted) return;
+      final file = files.single;
+      if ((await file.length() ?? 0) > backupLimit) {
+        throw const FormatException();
+      }
+      final book = readBook(await file.readAsBytes());
+      if (!mounted ||
+          !await confirm(
+            context,
+            '导入 ${book['entries']!.length} 笔账单、${book['accounts']!.length} 个账户。将替换全部本地数据，请先备份。',
+            action: '替换账本',
+          )) {
+        return;
+      }
+      await restoreBook(db!, book);
+      if (!mounted) return;
+      month = DateTime.now();
+      await refresh();
+      if (mounted) message(context, '已导入');
+    } catch (_) {
+      if (mounted) {
+        message(
+          context,
+          action == 0 ? '导出失败，备份上限 20 MB' : '导入失败，请选择 20 MB 内的轻记备份',
+        );
+      }
+    }
+  }
+
   Future<void> changeMonth() async {
     final result = await showDatePicker(
       context: context,
@@ -204,7 +255,12 @@ class _HomeState extends State<Home> {
               refresh: refresh,
             ),
             3 => Templates(rows: templates, edit: editTemplate, record: entry),
-            4 => Accounts(groups: groups, accounts: accounts, add: addAccount),
+            4 => Accounts(
+              groups: groups,
+              accounts: accounts,
+              add: addAccount,
+              transfer: transfer,
+            ),
             _ => history(),
           },
         ),

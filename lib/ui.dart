@@ -286,11 +286,15 @@ Future<T?> choose<T>(
 void message(BuildContext c, String text) => ScaffoldMessenger.of(c)
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(text)));
-Future<bool> confirm(BuildContext context, String text) async =>
+Future<bool> confirm(
+  BuildContext context,
+  String text, {
+  String action = '删除',
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('确认删除？'),
+        title: Text('确认$action？'),
         content: Text(text),
         actions: [
           TextButton(
@@ -299,7 +303,7 @@ Future<bool> confirm(BuildContext context, String text) async =>
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, true),
-            child: label('删除', color: LedgerColors.danger),
+            child: label(action, color: LedgerColors.danger),
           ),
         ],
       ),

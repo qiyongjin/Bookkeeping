@@ -1,3 +1,4 @@
+import 'package:bookkeeping/backup.dart';
 import 'package:bookkeeping/ledger.dart';
 import 'package:bookkeeping/schedule.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +35,42 @@ void main() {
       DateTime(2027, 1, 1, 9),
     );
     expect(nextTime(Repeat.work, t, DateTime(2028)), isNull);
+  });
+  test('备份恢复收支和定时，损坏文件不改变原账本', () async {
+    sqfliteFfiInit();
+    final db = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(version: 1, onCreate: createLedger),
+    );
+    addTearDown(db.close);
+    final time = DateTime(2026, 12, 15, 8);
+    await db.insert('templates', {
+      'amount': 2500,
+      'account': 1,
+      'parent': '餐饮',
+      'child': '午餐',
+      'note': '面',
+      'icon': 'coffee',
+      'title': '工作餐',
+      'rule': 'daily',
+      'start': time.toIso8601String(),
+      'due': time.toIso8601String(),
+    });
+    await postDue(db, time);
+    final bytes = await exportBook(db);
+    await db.delete('entries');
+    await db.delete('templates');
+    await restoreBook(db, readBook(bytes));
+    expect((await balances(db)).first['balance'], -2500);
+    await postDue(db, time.add(const Duration(days: 1)));
+    final bad = readBook(bytes);
+    bad['entries']!.first['account'] = 9999;
+    await expectLater(restoreBook(db, bad), throwsA(anything));
+    expect((await balances(db)).first['balance'], -5000);
+    final unknown = readBook(bytes);
+    unknown['entries']!.first['other'] = 0;
+    await expectLater(restoreBook(db, unknown), throwsFormatException);
+    expect((await db.query('entries')).length, 2);
   });
   test('补记不重复，收入与初始余额独立', () async {
     sqfliteFfiInit();
