@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="21" height="21" viewBox="0 0 21 21" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Truck" clip-path="url(#clip0_0_158)">
+<path id="Icon" d="M14 14V2.625H0.875V14H14ZM14 14H20.125V9.625L17.5 7H14V14ZM7 16.1875C7 17.3956 6.02062 18.375 4.8125 18.375C3.60438 18.375 2.625 17.3956 2.625 16.1875C2.625 14.9794 3.60438 14 4.8125 14C6.02062 14 7 14.9794 7 16.1875ZM18.375 16.1875C18.375 17.3956 17.3956 18.375 16.1875 18.375C14.9794 18.375 14 17.3956 14 16.1875C14 14.9794 14.9794 14 16.1875 14C17.3956 14 18.375 14.9794 18.375 16.1875Z" stroke-width="2.1875" stroke-linecap="round" stroke-linejoin="round" stroke="#17223E"/>
+</g>
+<defs>
+<clipPath id="clip0_0_158">
+<rect width="21" height="21" fill="white"/>
+</clipPath>
+</defs>
+</svg>

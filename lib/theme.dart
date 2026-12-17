@@ -1,0 +1,59 @@
+import 'package:material_ui/material_ui.dart';
+
+/// 与 Figma「轻记 · Theme」中的 Brand 和 UI 同名。
+abstract final class LedgerColors {
+  static const blue = Color(0xFF3A86FF);
+  static const lilac = Color(0xFFBDB2FF);
+  static const pink = Color(0xFFFFD6E0);
+  static const blush = Color(0xFFFFF4F4);
+
+  static const balanceGradient = LinearGradient(
+    begin: Alignment(-1, -0.4),
+    end: Alignment(1, 0.4),
+    colors: [lilac, pink],
+  );
+
+  static const ink = Color(0xFF17223E);
+  static const muted = Color(0xFF5C6884);
+  static const paper = Color(0xFFFFFFFF);
+  static const bg = Color(0xFFF6F7FC);
+  static const line = Color(0xFFE6EAF3);
+  static const action = Color(0xFF205ABE);
+  static const danger = Color(0xFFBA3150);
+}
+
+ThemeData ledgerTheme() => ThemeData(
+  useMaterial3: true,
+  appBarTheme: const AppBarThemeData(
+    backgroundColor: LedgerColors.bg,
+    surfaceTintColor: Colors.transparent,
+  ),
+  scaffoldBackgroundColor: LedgerColors.bg,
+  dividerColor: LedgerColors.line,
+  dividerTheme: const DividerThemeData(color: LedgerColors.line),
+  textButtonTheme: TextButtonThemeData(
+    style: TextButton.styleFrom(foregroundColor: LedgerColors.action),
+  ),
+  colorScheme: const ColorScheme.light(
+    primary: LedgerColors.blue,
+    onPrimary: LedgerColors.ink,
+    secondary: LedgerColors.lilac,
+    onSecondary: LedgerColors.ink,
+    tertiary: LedgerColors.pink,
+    onTertiary: LedgerColors.ink,
+    surface: LedgerColors.paper,
+    surfaceContainerLow: LedgerColors.blush,
+    onSurface: LedgerColors.ink,
+    onSurfaceVariant: LedgerColors.muted,
+    error: LedgerColors.danger,
+  ),
+  filledButtonTheme: FilledButtonThemeData(
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(0, 54),
+      backgroundColor: LedgerColors.blue,
+      foregroundColor: LedgerColors.paper,
+      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
+  ),
+);

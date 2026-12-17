@@ -1,0 +1,332 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'theme.dart';
+
+const ink = LedgerColors.ink,
+    muted = LedgerColors.muted,
+    blue = LedgerColors.blue,
+    action = LedgerColors.action,
+    lilac = LedgerColors.lilac,
+    pink = LedgerColors.pink,
+    blush = LedgerColors.blush,
+    paper = LedgerColors.paper,
+    bg = LedgerColors.bg;
+
+const categoryIcons = [
+  'coffee',
+  'shoppingbag',
+  'heart',
+  'truck',
+  'home',
+  'gift',
+  'music',
+  'briefcase',
+  'creditcard',
+  'layers',
+];
+
+Widget glyph(String name, [double size = 21, Color color = ink]) {
+  final variant = switch (size.toInt()) {
+    22 || 24
+        when const [
+          'coffee',
+          'truck',
+          'gift',
+          'heart',
+          'home',
+          'layers',
+          'music',
+        ].contains(name) =>
+      '$name${size.toInt()}',
+    42 || 23 when name == 'coffee' => '$name${size.toInt()}',
+    _ when ['gift', 'heart', 'layers'].contains(name) => '${name}22',
+    _ => name,
+  };
+  return SvgPicture.asset(
+    'assets/$variant.svg',
+    width: size,
+    height: size,
+    colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+  );
+}
+
+Widget badge(
+  String icon, {
+  double size = 42,
+  bool selected = false,
+  bool plain = false,
+}) {
+  final outline =
+      selected || (!plain && ['briefcase', 'creditcard'].contains(icon));
+  return Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: plain || outline
+          ? paper
+          : ['truck', 'home', 'music', 'layers'].contains(icon)
+          ? lilac
+          : pink,
+      borderRadius: BorderRadius.circular(size * .36),
+      border: outline ? Border.all(color: blue, width: 1.5) : null,
+    ),
+    child: glyph(icon, size / 2),
+  );
+}
+
+Widget label(
+  String text, {
+  double size = 15,
+  Color color = ink,
+  bool bold = false,
+  int? lines,
+}) => Text(
+  text,
+  maxLines: lines,
+  overflow: lines == null ? null : TextOverflow.ellipsis,
+  style: TextStyle(
+    color: color,
+    fontSize: size,
+    fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+  ),
+);
+
+Widget gap([double h = 16]) => SizedBox(height: h);
+Widget panel(
+  Widget child, {
+  Color color = paper,
+  bool gradient = false,
+  double padding = 0,
+}) => Container(
+  width: double.infinity,
+  padding: EdgeInsets.all(padding),
+  decoration: BoxDecoration(
+    color: color,
+    gradient: gradient ? LedgerColors.balanceGradient : null,
+    borderRadius: BorderRadius.circular(21),
+  ),
+  child: Material(type: MaterialType.transparency, child: child),
+);
+
+Widget section(String title, [Widget? right]) => Padding(
+  padding: const EdgeInsets.fromLTRB(2, 20, 2, 12),
+  child: Row(
+    children: [
+      Expanded(child: label(title, size: 17, bold: true)),
+      ?right,
+    ],
+  ),
+);
+Widget button(String title, VoidCallback? onTap) => SizedBox(
+  width: double.infinity,
+  child: FilledButton(
+    onPressed: onTap,
+    child: Text(title, style: const TextStyle(fontFamily: 'Roboto')),
+  ),
+);
+Widget tap(Widget child, VoidCallback onTap) => Semantics(
+  button: true,
+  child: InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(14),
+    child: child,
+  ),
+);
+
+Widget choice(String text, bool active, VoidCallback onTap) => Semantics(
+  selected: active,
+  child: tap(
+    Container(
+      constraints: const BoxConstraints(minHeight: 42),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: paper,
+        borderRadius: BorderRadius.circular(13),
+        border: active ? Border.all(color: blue, width: 1.5) : null,
+      ),
+      child: label(text, size: 14, color: active ? action : ink, bold: active),
+    ),
+    onTap,
+  ),
+);
+
+Widget segment(List<String> titles, int index, ValueChanged<int> select) =>
+    Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: LedgerColors.line,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          for (final (i, t) in titles.indexed)
+            Expanded(
+              child: Semantics(
+                selected: i == index,
+                child: tap(
+                  Container(
+                    alignment: Alignment.center,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: i == index ? paper : null,
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: label(
+                      t,
+                      bold: i == index,
+                      color: i == index ? action : muted,
+                    ),
+                  ),
+                  () => select(i),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+Widget line(String title, String value, VoidCallback onTap) => ListTile(
+  title: label(title, color: muted),
+  trailing: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 164),
+        child: label(value, lines: 1),
+      ),
+      const SizedBox(width: 10),
+      glyph('next', 16, muted),
+    ],
+  ),
+  onTap: onTap,
+);
+
+Widget field(
+  String title,
+  ValueChanged<String> change, {
+  String initial = '',
+  bool number = false,
+}) => Padding(
+  padding: const EdgeInsets.symmetric(horizontal: 16),
+  child: TextFormField(
+    initialValue: initial,
+    keyboardType: number
+        ? const TextInputType.numberWithOptions(decimal: true)
+        : TextInputType.text,
+    onChanged: change,
+    textAlign: TextAlign.right,
+    maxLength: number ? 13 : 40,
+    decoration: InputDecoration(
+      labelText: title,
+      counterText: '',
+      floatingLabelBehavior: FloatingLabelBehavior.always,
+      border: InputBorder.none,
+    ),
+  ),
+);
+
+Widget page(
+  BuildContext context,
+  String title,
+  List<Widget> children, {
+  Widget? save,
+  Widget? trailing,
+}) => Scaffold(
+  appBar: AppBar(
+    leading: IconButton(
+      tooltip: '返回',
+      onPressed: () => Navigator.pop(context),
+      icon: glyph('back', 22),
+    ),
+    centerTitle: true,
+    title: label(title, size: 18, bold: true),
+    actions: [?trailing],
+  ),
+  body: SafeArea(
+    child: ListView(
+      padding: const EdgeInsets.fromLTRB(22, 10, 22, 16),
+      children: children,
+    ),
+  ),
+  bottomNavigationBar: save == null
+      ? null
+      : SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(22, 8, 22, 20),
+          child: save,
+        ),
+);
+
+Future<T?> choose<T>(
+  BuildContext context,
+  String title,
+  Map<T, String> options,
+) => showModalBottomSheet<T>(
+  context: context,
+  useSafeArea: true,
+  showDragHandle: true,
+  builder: (ctx) => SafeArea(
+    child: ListView(
+      shrinkWrap: true,
+      children: [
+        ListTile(title: label(title, bold: true, size: 18)),
+        for (final e in options.entries)
+          ListTile(
+            title: label(e.value),
+            onTap: () => Navigator.pop(ctx, e.key),
+          ),
+      ],
+    ),
+  ),
+);
+
+void message(BuildContext c, String text) => ScaffoldMessenger.of(c)
+  ..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text)));
+Future<bool> confirm(BuildContext context, String text) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('确认删除？'),
+        content: Text(text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: label('删除', color: LedgerColors.danger),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+mixin Saving<T extends StatefulWidget> on State<T> {
+  bool saving = false;
+  Future<void> save(Future<void> Function() write) async {
+    if (saving) return;
+    setState(() => saving = true);
+    try {
+      await write();
+      if (mounted) Navigator.pop(context, true);
+    } on DatabaseException catch (e) {
+      if (mounted) {
+        message(
+          context,
+          e.isUniqueConstraintError() ? '名称已存在' : '保存失败，请检查存储空间',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+}
+
+String two(int n) => n.toString().padLeft(2, '0');
+String date(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
+String clock(DateTime t) => '${two(t.hour)}:${two(t.minute)}';

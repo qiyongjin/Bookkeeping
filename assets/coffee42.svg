@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="42" height="42" viewBox="0 0 42 42" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Coffee" clip-path="url(#clip0_0_140)">
+<path id="Icon" d="M31.5 14H33.25C35.1065 14 36.887 14.7375 38.1997 16.0503C39.5125 17.363 40.25 19.1435 40.25 21C40.25 22.8565 39.5125 24.637 38.1997 25.9497C36.887 27.2625 35.1065 28 33.25 28H31.5M31.5 14H3.5V29.75C3.5 31.6065 4.2375 33.387 5.55025 34.6997C6.86301 36.0125 8.64348 36.75 10.5 36.75H24.5C26.3565 36.75 28.137 36.0125 29.4497 34.6997C30.7625 33.387 31.5 31.6065 31.5 29.75V14ZM10.5 1.75V7M17.5 1.75V7M24.5 1.75V7" stroke-width="4.375" stroke-linecap="round" stroke-linejoin="round" stroke="#17223E"/>
+</g>
+<defs>
+<clipPath id="clip0_0_140">
+<rect width="42" height="42" fill="white"/>
+</clipPath>
+</defs>
+</svg>

@@ -1,0 +1,430 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'ledger.dart';
+import 'ui.dart';
+import 'theme.dart';
+import 'management.dart';
+import 'entry.dart';
+import 'templates.dart';
+
+void main() => runApp(const Qingji());
+
+class Qingji extends StatelessWidget {
+  const Qingji({super.key, this.database});
+  final Database? database;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: '轻记',
+    debugShowCheckedModeBanner: false,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('zh', 'CN')],
+    theme: ledgerTheme(),
+    home: Home(database: database),
+  );
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key, this.database});
+  final Database? database;
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  Database? db;
+  int tab = 0;
+  DateTime month = DateTime.now();
+  List<RowData> entries = [], accounts = [], templates = [], categories = [];
+  List<String> groups = [];
+  Timer? timer;
+  late final AppLifecycleListener listener;
+  String? error;
+  int request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    listener = AppLifecycleListener(onResume: refresh);
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    listener.dispose();
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    final id = ++request;
+    timer?.cancel();
+    try {
+      final store = db ??= widget.database ?? await openLedger();
+      await postDue(store, DateTime.now());
+      final data = await Future.wait([
+        balances(store),
+        store.query('groups_', orderBy: 'rowid'),
+        store.query('categories', orderBy: 'rowid'),
+        store.query('templates', orderBy: 'due IS NULL, due, id DESC'),
+        store.query(
+          'entries',
+          where: 'at>=? AND at<?',
+          whereArgs: [
+            date(DateTime(month.year, month.month)),
+            date(DateTime(month.year, month.month + 1)),
+          ],
+          orderBy: 'at DESC, id DESC',
+        ),
+      ]);
+      if (!mounted || id != request) return;
+      setState(() {
+        accounts = data[0];
+        groups = data[1].map((e) => e['name'] as String).toList();
+        categories = data[2];
+        templates = data[3];
+        entries = data[4];
+        error = null;
+      });
+      final next = templates.isEmpty ? null : parseDate(templates.first['due']);
+      final now = DateTime.now();
+      final midnight = DateTime(now.year, now.month, now.day + 1);
+      timer = Timer(
+        (next != null && next.isBefore(midnight) ? next : midnight).difference(
+          now,
+        ),
+        refresh,
+      );
+    } catch (e) {
+      if (mounted && id == request) setState(() => error = '账本读取失败');
+    }
+  }
+
+  Future<void> open(Widget screen) async {
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (!mounted) return;
+    if (screen is EntryPage && ok == true) {
+      tab = 0;
+      month = screen.draft.at;
+    }
+    await refresh();
+  }
+
+  void entry([RowData? template]) =>
+      open(EntryPage(db: db!, draft: Draft(accounts, categories, template)));
+  void editTemplate([RowData? row]) => open(
+    TemplatePage(
+      db: db!,
+      draft: Draft(accounts, categories, row),
+      existing: row,
+    ),
+  );
+  void addCategory([String parent = '']) => open(
+    NewCategory(db: db!, rows: categories, income: income, parent: parent),
+  );
+  void addAccount([String? group]) =>
+      open(NewAccount(db: db!, groups: groups, group: group));
+  int income = 0;
+
+  Future<void> changeMonth() async {
+    final result = await showDatePicker(
+      context: context,
+      initialDate: month,
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2200),
+      helpText: '选择月份内任一天',
+    );
+    if (result != null && mounted) {
+      month = result;
+      await refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (error != null) {
+      return Scaffold(
+        body: Center(
+          child: TextButton(onPressed: refresh, child: Text('$error，点击重试')),
+        ),
+      );
+    }
+    if (accounts.isEmpty) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final heading = ['日常账本', '分类管理', '', '支出模板', '我的账户'][tab];
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: false,
+        titleSpacing: 22,
+        title: label(heading, size: 24, bold: true),
+        actions: [
+          if (tab == 0)
+            TextButton(
+              style: TextButton.styleFrom(backgroundColor: paper),
+              onPressed: changeMonth,
+              child: label('${month.year} 年 ${month.month} 月', size: 14),
+            )
+          else
+            IconButton.outlined(
+              tooltip: '新建',
+              onPressed: () {
+                if (tab == 1) addCategory();
+                if (tab == 3) editTemplate();
+                if (tab == 4) addAccount();
+              },
+              style: IconButton.styleFrom(
+                backgroundColor: paper,
+                side: const BorderSide(color: blue),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: glyph('plus', 20),
+            ),
+          const SizedBox(width: 20),
+        ],
+      ),
+      body: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: switch (tab) {
+            1 => Categories(
+              db: db!,
+              rows: categories,
+              income: income,
+              select: (i) => setState(() => income = i),
+              add: addCategory,
+              refresh: refresh,
+            ),
+            3 => Templates(rows: templates, edit: editTemplate, record: entry),
+            4 => Accounts(groups: groups, accounts: accounts, add: addAccount),
+            _ => history(),
+          },
+        ),
+      ),
+      bottomNavigationBar: Material(
+        color: paper,
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 74,
+            child: Row(
+              children: [
+                for (final (i, name) in ['明细', '分类', '记一笔', '模板', '账户'].indexed)
+                  Expanded(
+                    child: Semantics(
+                      label: i == 2 ? name : null,
+                      selected: tab == i,
+                      child: tap(
+                        i == 2
+                            ? Center(
+                                child: Container(
+                                  width: 50,
+                                  height: 50,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: blue,
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: glyph('plus', 28, paper),
+                                ),
+                              )
+                            : Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 46,
+                                    height: 30,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: i == tab
+                                          ? blue.withValues(alpha: .13)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: glyph(
+                                      [
+                                        i == tab ? 'bookopen_on' : 'bookopen',
+                                        'grid',
+                                        'plus',
+                                        i == tab ? 'layers_on' : 'layers_nav',
+                                        'creditcard',
+                                      ][i],
+                                      21,
+                                      i == tab ? action : muted,
+                                    ),
+                                  ),
+                                  gap(3),
+                                  label(
+                                    name,
+                                    size: 12,
+                                    bold: i == tab,
+                                    color: i == tab ? action : muted,
+                                  ),
+                                ],
+                              ),
+                        () {
+                          if (i == 2) {
+                            entry();
+                          } else {
+                            setState(() => tab = i);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget history() {
+    final daily = <String, List<RowData>>{};
+    final totals = [0, 0];
+    for (final r in entries) {
+      totals[r['income'] as int] += r['amount'] as int;
+      (daily[(r['at'] as String).substring(0, 10)] ??= []).add(r);
+    }
+    final now = DateTime.now();
+    return ListView.builder(
+      itemCount: daily.length + 1,
+      itemBuilder: (ctx, i) {
+        if (i == 0) {
+          return Column(
+            children: [
+              panel(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    label('本月结余', size: 14),
+                    gap(10),
+                    FittedBox(
+                      child: label(
+                        '¥ ${money(totals[1] - totals[0])}',
+                        size: 33,
+                        bold: true,
+                      ),
+                    ),
+                    gap(22),
+                    Row(
+                      children: [
+                        for (final j in [1, 0])
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                label(['支出', '收入'][j], size: 13),
+                                gap(3),
+                                FittedBox(
+                                  child: label(
+                                    money(totals[j]),
+                                    bold: true,
+                                    size: 17,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                gradient: true,
+                padding: 20,
+              ),
+              if (entries.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 80),
+                  child: label('本月暂无账单，点 ＋ 记一笔', color: muted),
+                ),
+            ],
+          );
+        }
+        final day = daily.keys.elementAt(i - 1);
+        final rows = daily[day]!;
+        final prefix = day == date(now)
+            ? '今天  '
+            : day == date(DateTime(now.year, now.month, now.day - 1))
+            ? '昨天  '
+            : '';
+        final sum = rows.fold<int>(
+          0,
+          (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
+        );
+        return Column(
+          children: [
+            section(
+              prefix + day.substring(5).replaceFirst('-', '.'),
+              label('净额  ¥ ${money(sum)}', size: 13, color: action),
+            ),
+            panel(Column(children: [for (final r in rows) transaction(r)])),
+            gap(6),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget transaction(RowData r) {
+    final a = accounts.firstWhere((a) => a['id'] == r['account']);
+    final description =
+        '${r['parent']} · ${a['name']}  ${clock(parseDate(r['at'])!)}';
+    final amount =
+        '${r['income'] == 1 ? '+' : '−'}${money(r['amount'] as int)}';
+    return ListTile(
+      leading: badge(r['icon'] as String),
+      title: label(
+        (r['child'] == '' ? r['parent'] : r['child']) as String,
+        bold: true,
+        lines: 1,
+      ),
+      subtitle: label(description, size: 12, color: muted, lines: 1),
+      trailing: label(
+        amount,
+        size: 16,
+        bold: true,
+        color: r['income'] == 1 ? action : ink,
+      ),
+      onTap: () async {
+        final remove = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(amount),
+            content: Text('$description\n${r['note']}'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: label('删除', color: LedgerColors.danger),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('关闭'),
+              ),
+            ],
+          ),
+        );
+        if (remove != true ||
+            !mounted ||
+            !await confirm(context, '删除该账单并更新余额。')) {
+          return;
+        }
+        try {
+          await db!.delete('entries', where: 'id=?', whereArgs: [r['id']]);
+          await refresh();
+        } catch (e) {
+          if (mounted) message(context, '删除失败');
+        }
+      },
+    );
+  }
+}
