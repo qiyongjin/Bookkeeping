@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'reports.dart';
 
@@ -38,7 +39,7 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with TickerProviderStateMixin {
   Database? db;
   int tab = 0;
   DateTime month = DateTime.now();
@@ -61,6 +62,7 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    stopMovements();
     listener.dispose();
     timer?.cancel();
     super.dispose();
@@ -360,7 +362,10 @@ class _HomeState extends State<Home> {
   void selectMonth(DateTime value, {bool reset = false}) {
     final previous = selected;
     month = value;
-    if (reset || previous != selected) expanded.clear();
+    if (reset || previous != selected) {
+      stopMovements();
+      expanded.clear();
+    }
     expanded.putIfAbsent(selected, () => null);
   }
 
@@ -369,132 +374,258 @@ class _HomeState extends State<Home> {
     return transactions(store, from, DateTime(from.year, from.month + 1));
   }
 
-  Future<void> toggleMonth(String key) async {
-    if (expanded.containsKey(key)) {
-      setState(() => expanded.remove(key));
-      return;
+  final movements = <String, AnimationController>{};
+
+  void stopMovements() {
+    for (final controller in movements.values) {
+      controller.dispose();
     }
-    final id = request;
-    setState(() => expanded[key] = null);
-    try {
-      final rows = await monthEntries(db!, key);
-      if (mounted && id == request && expanded.containsKey(key)) {
-        setState(() => expanded[key] = rows);
-      }
-    } catch (_) {
-      if (!mounted || id != request || !expanded.containsKey(key)) return;
-      setState(() => expanded.remove(key));
-      message(context, '账单读取失败，请重试');
-    }
+    movements.clear();
   }
 
-  Widget monthCard(String key) {
+  Future<void> toggleMonth(String key) async {
+    final active = movements[key];
+    final opening = active == null
+        ? !expanded.containsKey(key)
+        : active.status == AnimationStatus.reverse;
+    if (opening && active == null) {
+      final id = request;
+      setState(() => expanded[key] = null);
+      try {
+        final rows = await monthEntries(db!, key);
+        if (!mounted || id != request || !expanded.containsKey(key)) return;
+        expanded[key] = rows;
+      } catch (_) {
+        if (!mounted || id != request || !expanded.containsKey(key)) return;
+        setState(() => expanded.remove(key));
+        message(context, '账单读取失败，请重试');
+        return;
+      }
+    }
+    if (expanded[key] == null || MediaQuery.disableAnimationsOf(context)) {
+      movements.remove(key)?.dispose();
+      setState(() {
+        if (!opening) expanded.remove(key);
+      });
+      return;
+    }
+    final motion = movements[key] ??= AnimationController(
+      vsync: this,
+      value: opening ? 0 : 1,
+      duration: const Duration(milliseconds: 300),
+      reverseDuration: const Duration(milliseconds: 250),
+    );
+    final done = opening ? motion.forward() : motion.reverse();
+    setState(() {});
+    await done;
+    if (!mounted) return;
+    setState(() {
+      movements.remove(key)?.dispose();
+      if (!opening) expanded.remove(key);
+    });
+  }
+
+  Widget monthCard(String key, double progress) {
     final row = months[key];
     final income = row?['income'] as int? ?? 0;
     final expense = row?['expense'] as int? ?? 0;
     final net = '¥ ${money(income - expense)}';
     final count = '${row?['total'] ?? 0} 笔';
     final title = '${key.substring(0, 4)} 年 ${int.parse(key.substring(5))} 月';
-    final show = expanded.containsKey(key);
+    final loading = expanded.containsKey(key) && expanded[key] == null;
+    final compact = progress < .5;
+    final fade = (progress * 2 - 1).abs();
+
+    final heading = Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: label(compact ? title : '$title结余', size: 14),
+              ),
+              if (progress < 1)
+                Align(
+                  alignment: Alignment.topLeft,
+                  heightFactor: 1 - progress,
+                  child: Opacity(
+                    opacity: compact ? fade : 0,
+                    child: label(count, size: 12, color: muted),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Flexible(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Opacity(
+              opacity: fade,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: label(compact ? net : count, size: compact ? 16 : 14),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (loading)
+          const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        else
+          Transform.rotate(
+            angle: progress * math.pi,
+            child: const Icon(Icons.expand_more, size: 20, color: ink),
+          ),
+      ],
+    );
+
     return Semantics(
       key: ValueKey('month-$key'),
-      expanded: show,
-      child: panel(
-        tap(
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 18,
-              vertical: show ? 20 : 12,
+      expanded:
+          expanded.containsKey(key) &&
+          movements[key]?.status != AnimationStatus.reverse,
+      child: Material(
+        color: paper,
+        borderRadius: BorderRadius.circular(21),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient.lerp(
+              const LinearGradient(colors: [paper, paper]),
+              LedgerColors.balanceGradient,
+              progress,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          label(show ? '$title结余' : title, size: 14),
-                          if (!show) label(count, size: 12, color: muted),
-                        ],
-                      ),
-                    ),
-                    if (show)
-                      label(count, size: 14)
-                    else
-                      Flexible(
-                        child: Align(
-                          alignment: Alignment.centerRight,
+            borderRadius: BorderRadius.circular(21),
+          ),
+          child: tap(
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 12 + 8 * progress,
+              ),
+              child: Column(
+                children: [
+                  heading,
+                  if (progress > 0) ...[
+                    Align(
+                      heightFactor: progress,
+                      alignment: Alignment.topLeft,
+                      child: Opacity(
+                        opacity: const Interval(.5, .85).transform(progress),
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 10),
                           child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: label(net, size: 16),
+                            child: label(net, size: 33, bold: true),
                           ),
                         ),
                       ),
-                    const SizedBox(width: 8),
-                    AnimatedRotation(
-                      turns: show ? .5 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      child: const Icon(
-                        Icons.expand_more,
-                        size: 20,
-                        color: ink,
+                    ),
+                    Align(
+                      heightFactor: progress,
+                      alignment: Alignment.bottomLeft,
+                      child: Opacity(
+                        opacity: const Interval(.81, 1).transform(progress),
+                        child: monthTotals(income, expense),
                       ),
                     ),
                   ],
-                ),
-                if (show) ...[
-                  gap(10),
-                  FittedBox(child: label(net, size: 33, bold: true)),
-                  gap(22),
-                  Row(
-                    children: [
-                      for (final (name, amount) in [
-                        ('收入', income),
-                        ('支出', expense),
-                      ])
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              label(name, size: 13),
-                              gap(3),
-                              FittedBox(child: label(money(amount), size: 17)),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
                 ],
+              ),
+            ),
+            () => toggleMonth(key),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget monthTotals(int income, int expense) => Padding(
+    padding: const EdgeInsets.only(top: 22),
+    child: Row(
+      children: [
+        for (final (name, amount) in [('收入', income), ('支出', expense)])
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                label(name, size: 13),
+                gap(3),
+                FittedBox(child: label(money(amount), size: 17)),
               ],
             ),
           ),
-          () => toggleMonth(key),
+      ],
+    ),
+  );
+
+  // 过渡时最多展示一屏，结束后继续由外层列表按需加载。
+  Widget monthTransition(
+    String key,
+    AnimationController motion,
+    List<Widget Function()> rows,
+  ) {
+    return AnimatedBuilder(
+      animation: motion,
+      child: IgnorePointer(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height,
+          ),
+          child: ListView.builder(
+            primary: false,
+            padding: EdgeInsets.zero,
+            physics: const NeverScrollableScrollPhysics(),
+            shrinkWrap: true,
+            itemCount: rows.length,
+            itemBuilder: (_, i) => rows[i](),
+          ),
         ),
-        gradient: show,
       ),
+      builder: (_, child) {
+        final t = Curves.easeInOut.transform(motion.value);
+        return Column(
+          children: [
+            monthCard(key, t),
+            ClipRect(
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: t,
+                child: Opacity(opacity: t, child: child),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   Widget history() {
     final items = <Widget Function()>[];
     for (final key in {selected, ...months.keys}) {
-      items.add(() => monthCard(key));
-      if (expanded.containsKey(key)) {
-        final rows = expanded[key];
-        if (rows == null) {
-          items.add(() => const LinearProgressIndicator());
-        } else if (rows.isEmpty) {
-          items.add(
+      final rows = expanded[key];
+      final motion = movements[key];
+      final body = <Widget Function()>[];
+      if (rows != null) {
+        if (rows.isEmpty) {
+          body.add(
             () => Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(child: label('本月暂无账单，点 ＋ 记一笔', color: muted)),
             ),
           );
         } else {
-          addDays(items, rows);
+          addDays(body, rows);
         }
+      }
+      if (motion == null) {
+        items.add(() => monthCard(key, rows == null ? 0 : 1));
+        items.addAll(body);
+      } else {
+        items.add(() => monthTransition(key, motion, body));
       }
       items.add(() => gap(12));
     }

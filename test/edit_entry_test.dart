@@ -77,12 +77,34 @@ void main() {
     await settle();
     expect(find.text('晚餐'), findsOneWidget);
     expect(find.text('午餐'), findsOneWidget);
+    final fullHeight = tester.getSize(current).height;
+    final start = tester.getTopLeft(older).dy;
+    await tester.tap(current);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    final partialHeight = tester.getSize(current).height;
+    final halfway = tester.getTopLeft(older).dy;
+    expect(partialHeight, lessThan(fullHeight));
+    expect(halfway, lessThan(start));
+    expect(find.text('午餐'), findsOneWidget);
+    // 收起到一半，再点一次应从当前位置展开。
+    await tester.tap(current);
+    await tester.pump();
+    expect(tester.getSize(current).height, closeTo(partialHeight, 1));
+    await settle();
+    expect(tester.getTopLeft(older).dy, closeTo(start, 1));
     await tester.tap(current);
     await settle();
+    expect(tester.getSize(current).height, lessThan(partialHeight));
+    expect(tester.getTopLeft(older).dy, lessThan(halfway));
     expect(find.text('午餐'), findsNothing);
     expect(find.text('晚餐'), findsOneWidget);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
     await tester.tap(older);
-    await settle();
+    await tester.pump();
     expect(find.text('晚餐'), findsNothing);
     await tester.tap(current);
     await settle();
