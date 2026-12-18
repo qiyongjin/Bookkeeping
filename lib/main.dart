@@ -43,7 +43,11 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with TickerProviderStateMixin {
   Database? db;
-  static const overview = 5, historyTab = 6, bookAccounts = 7, accountTab = 8;
+  static const overview = 5,
+      historyTab = 6,
+      bookAccounts = 7,
+      accountTab = 8,
+      myAccounts = 9;
   int tab = 0, bookId = 0, accountOrigin = bookAccounts;
   int? accountId;
   late final BookShelf shelf;
@@ -241,6 +245,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
 
   void back() => goTab(switch (tab) {
     accountTab => accountOrigin,
+    myAccounts => 4,
     bookAccounts || historyTab => overview,
     _ => 0,
   });
@@ -301,10 +306,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       open(NewAccount(db: db!, groups: groups, group: group));
 
   Future<void> transfer() async {
-    final action = await choose(context, '本地迁移 · 文件未加密', {
-      0: '导出备份',
-      1: '导入轻记备份',
-    });
+    final action = await migrationSheet(context, book['name'] as String);
     if (!mounted || action == null) return;
     try {
       if (action == 0) {
@@ -325,16 +327,17 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       if ((await file.length() ?? 0) > backupLimit) {
         throw const FormatException();
       }
-      final book = readBook(await file.readAsBytes());
+      final bookName = book['name'];
+      final data = readBook(await file.readAsBytes());
       if (!mounted ||
           !await confirm(
             context,
-            '导入 ${book['entries']!.length} 笔账单、${book['accounts']!.length} 个账户。将替换当前账本的数据，请先备份。',
+            '导入 ${data['entries']!.length} 笔账单、${data['accounts']!.length} 个账户。将替换「$bookName」的数据，请先备份。',
             action: '替换账本',
           )) {
         return;
       }
-      await restoreBook(db!, book);
+      await restoreBook(db!, data);
       if (!mounted) return;
       selectMonth(DateTime.now(), reset: true);
       await refresh();
@@ -382,17 +385,22 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       overview => book['name'] as String,
       historyTab => '账本流水',
       3 => '支出模板',
+      4 => '我的',
       accountTab => account['name'] as String,
       _ => '我的账户',
     };
-    final active = tab >= overview ? 0 : tab;
+    final active = tab == myAccounts
+        ? 4
+        : tab >= overview
+        ? 0
+        : tab;
     return PopScope(
       canPop: tab < overview,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) back();
       },
       child: Scaffold(
-        backgroundColor: tab == 0 ? paper : bg,
+        backgroundColor: bg,
         appBar: tab == 1 || tab == 0
             ? null
             : AppBar(
@@ -427,12 +435,14 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                         size: 14,
                       ),
                     )
-                  else
+                  else if (tab != 4)
                     IconButton.outlined(
                       tooltip: tab == accountTab ? '记一笔' : '新建',
                       onPressed: () {
                         if (tab == 3) editTemplate();
-                        if (tab == 4 || tab == bookAccounts) addAccount();
+                        if (tab == myAccounts || tab == bookAccounts) {
+                          addAccount();
+                        }
                         if (tab == accountTab) entry();
                       },
                       style: IconButton.styleFrom(
@@ -487,14 +497,19 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                 edit: editTemplate,
                 record: entry,
               ),
-              4 || bookAccounts => Accounts(
+              4 => MyPage(
+                bookName: book['name'] as String,
+                switchBook: () => goTab(0),
+                manage: () => goTab(myAccounts),
+                migrate: transfer,
+              ),
+              myAccounts || bookAccounts => Accounts(
                 view: viewAccount,
                 db: db!,
                 refresh: refresh,
                 groups: groups,
                 accounts: accounts,
                 add: addAccount,
-                transfer: transfer,
               ),
               _ => history(),
             },

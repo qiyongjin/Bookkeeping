@@ -98,6 +98,13 @@ void main() {
 
     await tester.pumpWidget(Qingji(database: db));
     await settle();
+    Color? background() =>
+        tester.widget<Scaffold>(find.byType(Scaffold).first).backgroundColor;
+    final booksColor = background();
+    expect(booksColor, isNot(Colors.white));
+    await tap(find.text('财报'));
+    expect(background(), booksColor);
+    await tap(find.text('账本'));
     for (final name in ['总资产', '账户', '支付宝']) {
       await tap(find.text(name));
     }
@@ -119,6 +126,7 @@ void main() {
     expect(saved['account'], 2);
     await tap(find.byTooltip('返回'));
     expect(find.text('−6.04'), findsOneWidget);
+    expect(find.text('本地迁移'), findsNothing);
     await tap(find.text('账本'));
     await tap(find.text('新建账本'));
     await tester.enterText(find.byType(TextField).last, '旅行');
@@ -126,6 +134,21 @@ void main() {
     expect(find.text('旅行'), findsOneWidget);
     await tap(find.byTooltip('查看流水'));
     expect(find.text('本月暂无账单，点 ＋ 记一笔'), findsOneWidget);
+    await tap(find.text('我的'));
+    expect(find.text('基础功能'), findsOneWidget);
+    expect(find.text('旅行'), findsOneWidget);
+    await tap(find.text('本地迁移'));
+    for (final label in ['旅行 · 备份文件未加密', '导出备份', '导入轻记备份']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tap(find.text('关闭'));
+    expect(find.text('导出备份'), findsNothing);
+    await tap(find.text('账户管理'));
+    expect(find.text('本地迁移'), findsNothing);
+    await tap(find.byTooltip('返回'));
+    expect(find.text('基础功能'), findsOneWidget);
+    await tap(find.text('切换账本'));
+    expect(find.text('新建账本'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await settle();
   });

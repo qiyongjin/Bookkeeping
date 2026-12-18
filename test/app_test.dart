@@ -101,6 +101,7 @@ void main() {
     await tap('保存模板');
     expect(find.text('通勤'), findsWidgets);
     await tap('我的');
+    await tap('账户管理');
     await hit(find.byTooltip('新建'));
     aligned('账户名称', '请输入账户名称');
     aligned('初始余额', '请输入金额');
@@ -152,6 +153,7 @@ void main() {
     }
 
     await tap('我的');
+    await tap('账户管理');
     Future<void> swipe(String title) async {
       final item = find.text(title).first;
       await tester.ensureVisible(item);

@@ -174,7 +174,7 @@ class _BooksPageState extends State<BooksPage> {
                     setState(() => query = s.trim().toLowerCase()),
                 decoration: InputDecoration(
                   filled: true,
-                  fillColor: bg,
+                  fillColor: paper,
                   hintText: '搜索我的账本',
                   hintStyle: const TextStyle(fontSize: 14, color: muted),
                   prefixIcon: const Icon(Icons.search, size: 21, color: muted),
@@ -240,7 +240,11 @@ class _BooksPageState extends State<BooksPage> {
                     ),
                   )
                 else
-                  for (final b in items) bookRow(b),
+                  for (final b in items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: panel(bookRow(b)),
+                    ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(18, 22, 18, 30),
                   child: FilledButton.tonalIcon(
@@ -271,7 +275,7 @@ class _BooksPageState extends State<BooksPage> {
         at != null &&
         at.isAfter(DateTime.now().subtract(const Duration(days: 7)));
     return ListTile(
-      contentPadding: EdgeInsets.zero,
+      contentPadding: const EdgeInsets.only(left: 12, right: 4),
       minVerticalPadding: 10,
       onTap: () => widget.enter(b['id'] as int, 0),
       leading: Container(

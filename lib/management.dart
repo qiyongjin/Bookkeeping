@@ -315,6 +315,143 @@ class _NewCategoryState extends State<NewCategory> with Saving {
   }
 }
 
+Future<int?> migrationSheet(BuildContext context, String bookName) =>
+    showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: paper,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            Row(
+              children: [
+                Expanded(child: label('本地迁移', size: 18, bold: true)),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+            label('$bookName · 备份文件未加密', size: 13, color: muted),
+            gap(10),
+            for (final (i, title) in ['导出备份', '导入轻记备份'].indexed)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Material(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    minTileHeight: 50,
+                    title: label(title),
+                    onTap: () => Navigator.pop(ctx, i),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+class MyPage extends StatelessWidget {
+  const MyPage({
+    super.key,
+    required this.bookName,
+    required this.switchBook,
+    required this.manage,
+    required this.migrate,
+  });
+  final String bookName;
+  final VoidCallback switchBook, manage, migrate;
+
+  Widget item(
+    String icon,
+    String name,
+    String detail,
+    VoidCallback onTap,
+    Color fill,
+  ) => ListTile(
+    minTileHeight: 68,
+    leading: Container(
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: glyph(icon, 20, action),
+    ),
+    title: label(name, size: 16),
+    subtitle: label(detail, size: 12, color: muted),
+    trailing: const Icon(Icons.chevron_right, color: muted, size: 20),
+    onTap: onTap,
+  );
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    children: [
+      tap(
+        panel(
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: paper,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: glyph('bookopen', 22, action),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    label('当前账本', size: 12),
+                    gap(4),
+                    label(bookName, size: 20, bold: true, lines: 1),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: paper,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: label('切换账本', size: 13, color: action),
+              ),
+            ],
+          ),
+          gradient: true,
+          padding: 20,
+        ),
+        switchBook,
+      ),
+      section('基础功能'),
+      panel(
+        Column(
+          children: [
+            item('creditcard', '账户管理', '账户与分组', manage, bg),
+            const Divider(height: 1, indent: 68, endIndent: 16),
+            item('repeat', '本地迁移', '导入或导出当前账本', migrate, blush),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
 class Accounts extends StatelessWidget {
   final Database db;
   final VoidCallback refresh;
@@ -322,7 +459,6 @@ class Accounts extends StatelessWidget {
     required this.db,
     required this.refresh,
     required this.view,
-    this.transfer,
     super.key,
     required this.groups,
     required this.accounts,
@@ -332,7 +468,6 @@ class Accounts extends StatelessWidget {
   final List<RowData> accounts;
   final ValueChanged<String> add;
   final ValueChanged<RowData> view;
-  final VoidCallback? transfer;
   int sum(Iterable<RowData> list) =>
       list.fold(0, (v, r) => v + (r['balance'] as int));
   @override
@@ -360,8 +495,6 @@ class Accounts extends StatelessWidget {
       for (final g in groups)
         group(context, g, accounts.where((a) => a['bucket'] == g)),
       gap(),
-      if (transfer != null)
-        TextButton(onPressed: transfer, child: const Text('本地迁移')),
     ],
   );
   Future<void> edit(BuildContext c, RowData a) async {
