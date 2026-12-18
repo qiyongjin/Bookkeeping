@@ -76,7 +76,7 @@ Future<void> createLedger(Database db, int version) async {
 
 Future<Database> openLedger([String path = 'qingji.db']) async => openDatabase(
   path,
-  version: 2,
+  version: ledgerVersion,
   onUpgrade: upgradeLedger,
   onCreate: createLedger,
   onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
@@ -127,7 +127,54 @@ Future<void> postDue(Database db, DateTime now) async {
 const dimensions = {'members': '成员', 'projects': '项目', 'merchants': '商家'};
 const flows = ['收支', '转账', '余额', '借入', '借出', '还款', '收款', '代付', '报销'];
 
+const ledgerVersion = 3;
+const currencies = {
+  'CNY': '人民币',
+  'HKD': '港币',
+  'USD': '美元',
+  'EUR': '欧元',
+  'JPY': '日元',
+};
+bool isDebt(String kind) => kind == '信用卡' || kind == '负债账户';
+int openingCents(int native, String kind, String rate) {
+  if (!RegExp(r'^\d{1,6}(\.\d{1,6})?$').hasMatch(rate)) {
+    throw const FormatException('请输入有效汇率，最多六位小数');
+  }
+  final parts = rate.split('.');
+  final scale = BigInt.from(10).pow(parts.length == 1 ? 0 : parts.last.length);
+  final multiplier = BigInt.parse(parts.join());
+  if (multiplier == BigInt.zero) throw const FormatException('汇率须大于零');
+  final amount =
+      (BigInt.from(native) * multiplier + scale ~/ BigInt.two) ~/ scale;
+  if (amount >= BigInt.from(1000000000000)) {
+    throw const FormatException('折算金额过大');
+  }
+  return isDebt(kind) ? -amount.toInt() : amount.toInt();
+}
+
+bool validFee(String fee) =>
+    fee.isEmpty ||
+    (RegExp(r'^\d{1,3}(\.\d{1,4})?$').hasMatch(fee) &&
+        double.parse(fee) <= 100);
+
+Future<void> ensureVisibleAccount(DatabaseExecutor db) async {
+  if ((await db.rawQuery(
+    'SELECT 1 FROM accounts a LEFT JOIN account_options d ON a.id=d.account WHERE coalesce(d.hidden,0)=0 LIMIT 1',
+  )).isEmpty) {
+    throw const FormatException('至少保留一个可见账户');
+  }
+}
+
 Future<void> upgradeLedger(Database db, int old, int version) async {
+  if (old < 3 && version >= 3) {
+    await db.execute("""CREATE TABLE account_options(
+ account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+ institution TEXT NOT NULL, tail TEXT NOT NULL, badge TEXT NOT NULL,
+ currency TEXT NOT NULL, rate TEXT NOT NULL, original INTEGER NOT NULL,
+ purchase TEXT NOT NULL, redemption TEXT NOT NULL, memo TEXT NOT NULL,
+ hidden INTEGER NOT NULL CHECK(hidden IN (0,1)),
+ included INTEGER NOT NULL CHECK(included IN (0,1)))""");
+  }
   if (old >= 2) return;
   for (final table in dimensions.keys) {
     await db.execute('CREATE TABLE $table(name TEXT PRIMARY KEY NOT NULL)');
@@ -145,8 +192,8 @@ Future<void> upgradeLedger(Database db, int old, int version) async {
 }
 
 Future<List<RowData>> balances(DatabaseExecutor db) => db.rawQuery("""
-  SELECT a.*, a.opening + coalesce(sum(p.delta),0) balance
-  FROM accounts a LEFT JOIN (
+  SELECT a.*, d.institution,d.tail,d.badge,d.currency,d.rate,d.original,d.purchase,d.redemption,d.memo,coalesce(d.hidden,0) hidden,coalesce(d.included,1) included, a.opening + coalesce(sum(p.delta),0) balance
+  FROM accounts a LEFT JOIN account_options d ON d.account=a.id LEFT JOIN (
    SELECT account, CASE WHEN income=1 THEN amount ELSE -amount END delta FROM entries
    UNION ALL SELECT i.target, e.amount FROM entry_info i JOIN entries e ON e.id=i.entry WHERE i.target IS NOT NULL
   ) p ON a.id=p.account GROUP BY a.id ORDER BY a.id
@@ -256,4 +303,5 @@ Future<void> deleteAccount(Database db, int id) => db.transaction((tx) async {
     whereArgs: [id],
   );
   if (rows == 0) throw const FormatException('至少保留一个账户');
+  await ensureVisibleAccount(tx);
 });

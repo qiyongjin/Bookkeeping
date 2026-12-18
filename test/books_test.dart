@@ -137,6 +137,9 @@ void main() {
     await tap(find.text('我的'));
     expect(find.text('基础功能'), findsOneWidget);
     expect(find.text('旅行'), findsOneWidget);
+    await tap(find.text('分类管理'));
+    expect(find.text('一级分类'), findsOneWidget);
+    await tap(find.byTooltip('收起'));
     await tap(find.text('本地迁移'));
     for (final label in ['旅行 · 备份文件未加密', '导出备份', '导入轻记备份']) {
       expect(find.text(label), findsOneWidget);

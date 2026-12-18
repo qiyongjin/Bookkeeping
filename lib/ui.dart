@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'theme.dart';
@@ -277,10 +278,14 @@ Widget field(
   ValueChanged<String> change, {
   String initial = '',
   bool number = false,
+  String? hint,
+  int? limit,
+  bool digits = false,
+  double height = 56,
 }) => Padding(
   padding: const EdgeInsets.symmetric(horizontal: 16),
   child: ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 56),
+    constraints: BoxConstraints(minHeight: height),
     child: Center(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -295,7 +300,12 @@ Widget field(
                 key: ValueKey(title),
                 initialValue: initial,
                 textInputAction: TextInputAction.done,
-                keyboardType: number
+                inputFormatters: digits
+                    ? [FilteringTextInputFormatter.digitsOnly]
+                    : null,
+                keyboardType: digits
+                    ? TextInputType.number
+                    : number
                     ? const TextInputType.numberWithOptions(decimal: true)
                     : TextInputType.text,
                 onChanged: change,
@@ -306,9 +316,9 @@ Widget field(
                   fontWeight: FontWeight.w500,
                   color: ink,
                 ),
-                maxLength: number ? 13 : 40,
+                maxLength: limit ?? (number ? 13 : 40),
                 decoration: InputDecoration(
-                  hintText: number ? '请输入金额' : '请输入$title',
+                  hintText: hint ?? (number ? '请输入金额' : '请输入$title'),
                   hintStyle: const TextStyle(color: muted),
                   counterText: '',
                   isDense: true,

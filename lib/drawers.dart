@@ -106,6 +106,7 @@ class _PickerState extends State<_Picker> {
           ? data.where((r) => !rows.any((a) => same(a, r))).firstOrNull
           : null;
       if (newRow != null &&
+          newRow['hidden'] != 1 &&
           !managing &&
           (!cat || newRow['income'] == widget.income)) {
         Navigator.pop(context, newRow);
@@ -116,7 +117,10 @@ class _PickerState extends State<_Picker> {
         groups = all;
         ready = true;
         error = null;
-        recent = [for (final u in used) ...data.where((r) => same(r, u))];
+        recent = [
+          for (final u in used)
+            ...data.where((r) => same(r, u) && r['hidden'] != 1),
+        ];
       });
     } catch (_) {
       if (mounted) setState(() => error = '加载失败，点击重试');
@@ -149,9 +153,7 @@ class _PickerState extends State<_Picker> {
         children: [
           for (final a in items)
             ListTile(
-              leading: badge(
-                a['kind'] == '现金账户' ? 'shoppingbag' : 'creditcard',
-              ),
+              leading: accountBadge(a),
               title: label(a['name'] as String, lines: 1),
               subtitle: label(
                 '${a['bucket']}  ·  ¥ ${money(a['balance'] as int)}',
@@ -208,7 +210,7 @@ class _PickerState extends State<_Picker> {
 
   Widget choices() {
     final visible = rows
-        .where((r) => cat ? r['income'] == widget.income : true)
+        .where((r) => cat ? r['income'] == widget.income : r['hidden'] != 1)
         .where(
           (r) =>
               (cat

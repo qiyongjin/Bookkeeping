@@ -28,7 +28,9 @@ class Draft {
       at = parseDate(original!['at'])!;
       income = original!['flow'] == '收支' ? original!['income'] as int : 0;
     }
-    account = (row?['account'] ?? accounts.first['id']) as int;
+    account =
+        (row?['account'] ?? accounts.firstWhere((a) => a['hidden'] != 1)['id'])
+            as int;
     if (row != null) {
       parent = row['parent'] as String;
       child = row['child'] as String;
@@ -58,7 +60,7 @@ class Draft {
             .firstOrNull;
   void reset() {
     if (!accounts.any((a) => a['id'] == account)) {
-      account = accounts.first['id'] as int;
+      account = accounts.firstWhere((a) => a['hidden'] != 1)['id'] as int;
     }
     if (originalCategory) return;
     if (!roots.any((r) => r['parent'] == parent)) {
@@ -116,7 +118,7 @@ class Draft {
     accounts = await balances(db);
     final id = r?['id'] as int? ?? current;
     if (!accounts.any((a) => a['id'] == account)) {
-      account = accounts.first['id'] as int;
+      account = accounts.firstWhere((a) => a['hidden'] != 1)['id'] as int;
     }
     if (!accounts.any((a) => a['id'] == id)) return null;
     if (!destination && id != null) account = id;

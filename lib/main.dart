@@ -15,6 +15,7 @@ import 'backup.dart';
 import 'ui.dart';
 import 'theme.dart';
 import 'management.dart';
+import 'drawers.dart';
 import 'entry.dart';
 import 'templates.dart';
 
@@ -501,6 +502,16 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                 bookName: book['name'] as String,
                 switchBook: () => goTab(0),
                 manage: () => goTab(myAccounts),
+                categories: () async {
+                  await pickItem(
+                    context,
+                    db!,
+                    income: 0,
+                    selected: null,
+                    manage: true,
+                  );
+                  if (mounted) await refresh();
+                },
                 migrate: transfer,
               ),
               myAccounts || bookAccounts => Accounts(

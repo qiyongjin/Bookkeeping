@@ -11,7 +11,7 @@ Future<Database> memoryBook() async {
   return databaseFactoryFfiNoIsolate.openDatabase(
     inMemoryDatabasePath,
     options: OpenDatabaseOptions(
-      version: 2,
+      version: ledgerVersion,
       onCreate: createLedger,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
     ),

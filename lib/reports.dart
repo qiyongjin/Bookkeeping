@@ -327,28 +327,61 @@ class _ReportsState extends State<Reports> {
         children: [
           Row(
             children: [
-              Expanded(child: label('财报', size: 24, bold: true)),
-              TextButton(
-                onPressed: () async {
-                  final choice = await choose(context, '报表库', {
-                    for (final (i, s) in reportTabs.indexed) i: s,
-                  });
-                  if (choice != null && mounted) {
-                    setState(() => dimension = choice);
-                  }
-                },
-                style: TextButton.styleFrom(backgroundColor: paper),
-                child: const Text('报表库'),
+              SizedBox(width: 72, child: label('财报', size: 24, bold: true)),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: '上一年',
+                        onPressed: year > 1900
+                            ? () => changeYear(year - 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      TextButton.icon(
+                        onPressed: pickYear,
+                        icon: const Icon(
+                          Icons.calendar_today_outlined,
+                          size: 17,
+                        ),
+                        label: label('$year 年', bold: true, size: 15),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: '下一年',
+                        onPressed: year < 2200
+                            ? () => changeYear(year + 1)
+                            : null,
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              IconButton(
-                tooltip: '导出 CSV',
-                onPressed: () => export(data, false),
-                icon: const Icon(Icons.file_download_outlined),
-              ),
-              IconButton(
-                tooltip: '分享报表',
-                onPressed: () => export(data, true),
-                icon: const Icon(Icons.ios_share),
+              SizedBox(
+                width: 72,
+                child: TextButton(
+                  onPressed: () async {
+                    final choice = await choose(context, '报表库', {
+                      for (final (i, s) in reportTabs.indexed) i: s,
+                      -1: '导出 CSV',
+                      -2: '分享报表',
+                    });
+                    if (choice != null && mounted) {
+                      if (choice < 0) {
+                        await export(data, choice == -2);
+                      } else {
+                        setState(() => dimension = choice);
+                      }
+                    }
+                  },
+                  style: TextButton.styleFrom(backgroundColor: paper),
+                  child: const Text('报表库'),
+                ),
               ),
             ],
           ),
@@ -361,30 +394,6 @@ class _ReportsState extends State<Reports> {
             child: ListView(
               key: ValueKey((year, dimension)),
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      tooltip: '上一年',
-                      onPressed: year > 1900
-                          ? () => changeYear(year - 1)
-                          : null,
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    TextButton.icon(
-                      onPressed: pickYear,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                      label: label('$year 年', bold: true, size: 16),
-                    ),
-                    IconButton(
-                      tooltip: '下一年',
-                      onPressed: year < 2200
-                          ? () => changeYear(year + 1)
-                          : null,
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
                 gap(6),
                 panel(
                   Column(

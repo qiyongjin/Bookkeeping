@@ -3,6 +3,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'ui.dart';
 import 'ledger.dart';
+import 'account_editor.dart';
+export 'account_editor.dart' show NewAccount, accountBadge;
 
 class Categories extends StatefulWidget {
   const Categories({
@@ -363,9 +365,10 @@ class MyPage extends StatelessWidget {
     required this.switchBook,
     required this.manage,
     required this.migrate,
+    required this.categories,
   });
   final String bookName;
-  final VoidCallback switchBook, manage, migrate;
+  final VoidCallback switchBook, manage, migrate, categories;
 
   Widget item(
     String icon,
@@ -444,6 +447,14 @@ class MyPage extends StatelessWidget {
           children: [
             item('creditcard', '账户管理', '账户与分组', manage, bg),
             const Divider(height: 1, indent: 68, endIndent: 16),
+            item(
+              'layers',
+              '分类管理',
+              '收入与支出分类',
+              categories,
+              lilac.withValues(alpha: .2),
+            ),
+            const Divider(height: 1, indent: 68, endIndent: 16),
             item('repeat', '本地迁移', '导入或导出当前账本', migrate, blush),
           ],
         ),
@@ -468,8 +479,9 @@ class Accounts extends StatelessWidget {
   final List<RowData> accounts;
   final ValueChanged<String> add;
   final ValueChanged<RowData> view;
-  int sum(Iterable<RowData> list) =>
-      list.fold(0, (v, r) => v + (r['balance'] as int));
+  int sum(Iterable<RowData> list) => list
+      .where((a) => a['included'] != 0)
+      .fold(0, (v, r) => v + (r['balance'] as int));
   @override
   Widget build(BuildContext context) => ListView(
     children: [
@@ -483,10 +495,7 @@ class Accounts extends StatelessWidget {
               child: label('¥ ${money(sum(accounts))}', size: 33, bold: true),
             ),
             gap(24),
-            label(
-              '${groups.length} 个账户组  /  ${accounts.length} 个子账户',
-              size: 14,
-            ),
+            label('共 ${accounts.length} 个账户', size: 14),
           ],
         ),
         gradient: true,
@@ -494,6 +503,21 @@ class Accounts extends StatelessWidget {
       ),
       for (final g in groups)
         group(context, g, accounts.where((a) => a['bucket'] == g)),
+      if (accounts.any((a) => a['hidden'] == 1))
+        ExpansionTile(
+          title: label('已隐藏的账户'),
+          children: [
+            for (final a in accounts)
+              if (a['hidden'] == 1)
+                ListTile(
+                  leading: accountBadge(a),
+                  title: label(a['name'] as String),
+                  subtitle: label(a['bucket'] as String),
+                  trailing: const Text('编辑'),
+                  onTap: () => edit(context, a),
+                ),
+          ],
+        ),
       gap(),
     ],
   );
@@ -533,184 +557,33 @@ class Accounts extends StatelessWidget {
         child: panel(
           Column(
             children: [
-              if (rows.isEmpty)
-                TextButton(onPressed: () => add(g), child: const Text('添加子账户')),
-              for (final a in rows)
-                SwipeRow(
-                  key: ValueKey(a['id']),
-                  leading: badge(
-                    a['kind'] == '现金账户' ? 'shoppingbag' : 'creditcard',
-                  ),
-                  title: a['name'] as String,
-                  subtitle: a['kind'] as String,
-                  amount: money(a['balance'] as int),
-                  onTap: () => view(a),
-                  edit: () => edit(c, a),
-                  remove: () => remove(c, a),
+              if (rows.isNotEmpty && rows.every((a) => a['hidden'] == 1))
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: label('本组账户已隐藏', size: 13, color: muted),
                 ),
+              if (rows.isEmpty)
+                TextButton(onPressed: () => add(g), child: const Text('添加账户')),
+              for (final a in rows)
+                if (a['hidden'] != 1)
+                  SwipeRow(
+                    key: ValueKey(a['id']),
+                    leading: accountBadge(a),
+                    title: a['name'] as String,
+                    subtitle: [
+                      a['kind'],
+                      if ((a['tail'] ?? '') != '') a['tail'],
+                      if (a['included'] == 0) '未计入资产',
+                    ].join(' · '),
+                    amount: money(a['balance'] as int),
+                    onTap: () => view(a),
+                    edit: () => edit(c, a),
+                    remove: () => remove(c, a),
+                  ),
             ],
           ),
         ),
       ),
     ],
-  );
-}
-
-class NewAccount extends StatefulWidget {
-  const NewAccount({
-    super.key,
-    required this.db,
-    required this.groups,
-    this.group,
-    this.existing,
-  });
-  final Database db;
-  final List<String> groups;
-  final String? group;
-  final RowData? existing;
-  @override
-  State<NewAccount> createState() => _NewAccountState();
-}
-
-class _NewAccountState extends State<NewAccount> with Saving {
-  int type = 0;
-  bool get editing => widget.existing != null;
-  late String group =
-      widget.existing?['bucket'] as String? ??
-      widget.group ??
-      widget.groups.first;
-  late String name = widget.existing?['name'] as String? ?? '';
-  late String kind = widget.existing?['kind'] as String? ?? '电子钱包';
-  late String opening = !editing || widget.existing!['opening'] == 0
-      ? ''
-      : money(widget.existing!['opening'] as int).replaceAll(',', '');
-  @override
-  Widget build(BuildContext c) => page(
-    c,
-    editing ? '编辑账户' : '添加账户',
-    [
-      if (!editing) ...[
-        segment(
-          ['子账户', '账户组'],
-          type,
-          (i) => setState(() {
-            if (i != type) {
-              name = '';
-              opening = '';
-              type = i;
-            }
-          }),
-        ),
-        gap(28),
-      ],
-      panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: label(
-                    name.isEmpty ? (type == 0 ? '新账户' : '新账户组') : name,
-                    size: 18,
-                    bold: true,
-                    lines: 1,
-                  ),
-                ),
-                glyph('creditcard', 32),
-              ],
-            ),
-            if (type == 0) ...[
-              gap(20),
-              label('初始余额', size: 13),
-              FittedBox(
-                child: label(
-                  opening.isEmpty && !editing
-                      ? '请输入初始余额'
-                      : '¥ ${money(cents(opening) ?? 0)}',
-                  size: 26,
-                  bold: true,
-                ),
-              ),
-            ],
-          ],
-        ),
-        gradient: true,
-        padding: 20,
-      ),
-      gap(22),
-      panel(
-        Column(
-          children: [
-            field(
-              type == 0 ? '账户名称' : '账户组名称',
-              (v) => setState(() => name = v.trim()),
-              initial: name,
-            ),
-            if (type == 0) ...[
-              line('所属账户组', group, () async {
-                final g = await choose(c, '所属账户组', {
-                  for (final g in widget.groups) g: g,
-                });
-                if (g != null && mounted) setState(() => group = g);
-              }),
-              line('账户类型', kind, () async {
-                final k = await choose(c, '账户类型', {
-                  for (final k in ['电子钱包', '储蓄卡', '现金账户', '其他']) k: k,
-                });
-                if (k != null && mounted) setState(() => kind = k);
-              }),
-              field(
-                '初始余额',
-                (v) => setState(() => opening = v),
-                initial: opening,
-                number: true,
-              ),
-            ],
-          ],
-        ),
-      ),
-      gap(),
-      if (type == 0) label('初始余额计入总资产，不计入当月收入。', size: 13, color: muted),
-    ],
-    save: button(
-      editing
-          ? '保存修改'
-          : type == 0
-          ? '保存账户'
-          : '保存账户组',
-      saving
-          ? null
-          : name.isEmpty
-          ? () => message(context, '请输入名称')
-          : () {
-              if (type == 0 && opening.isNotEmpty && cents(opening) == null) {
-                return message(c, '金额最多两位小数');
-              }
-              save(() async {
-                if (type == 1) {
-                  await widget.db.insert('groups_', {'name': name});
-                } else {
-                  final values = {
-                    'name': name,
-                    'kind': kind,
-                    'bucket': group,
-                    'opening': cents(opening) ?? 0,
-                  };
-                  if (editing) {
-                    final count = await widget.db.update(
-                      'accounts',
-                      values,
-                      where: 'id=?',
-                      whereArgs: [widget.existing!['id']],
-                    );
-                    if (count == 0) throw const FormatException('账户不存在');
-                  } else {
-                    await widget.db.insert('accounts', values);
-                  }
-                }
-              });
-            },
-    ),
   );
 }

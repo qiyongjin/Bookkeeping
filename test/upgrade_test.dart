@@ -8,6 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  test('汇率按分四舍五入，欠款扣减资产', () {
+    expect(openingCents(101, '基金账户', '7.5'), 758);
+    expect(openingCents(101, '信用卡', '1'), -101);
+    expect(openingCents(100, '负债账户', '0.91'), -91);
+    expect(() => openingCents(1, '储蓄卡', '0'), throwsFormatException);
+    expect(validFee('100.01'), isFalse);
+    expect(validFee('0.15'), isTrue);
+  });
   test('旧版文件升级、保存重开、财报及转账核对', () async {
     sqfliteFfiInit();
     final dir = await Directory.systemTemp.createTemp('qingji_test_');
@@ -52,6 +60,28 @@ void main() {
     );
     await db.close();
     db = await open(2);
+    final v2 = utf8.encode(
+      jsonEncode({
+        'qingji': 2,
+        for (final table in [
+          'groups_',
+          'accounts',
+          'categories',
+          'templates',
+          'entries',
+          'members',
+          'merchants',
+          'projects',
+          'entry_info',
+          'receipts',
+        ])
+          table: await db.query(table),
+      }),
+    );
+    await db.close();
+    db = await open(ledgerVersion);
+    expect((await balances(db)).first['included'], 1);
+    await restoreBook(db, readBook(v2));
     expect((await balances(db)).first['balance'], -2500);
     await recordEntry(
       db,
@@ -65,7 +95,7 @@ void main() {
       throwsFormatException,
     );
     await db.close();
-    db = await open(2);
+    db = await open(ledgerVersion);
     final accounts = await balances(db);
     expect(accounts.map((e) => e['balance']), [8000, 2000, 0]);
     final rows = await transactions(db, DateTime(2026), DateTime(2027));

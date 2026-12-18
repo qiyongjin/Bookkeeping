@@ -15,11 +15,12 @@ const _tables = [
   'merchants',
   'entry_info',
   'receipts',
+  'account_options',
 ];
 const backupLimit = 20 * 1024 * 1024;
 
 Future<Uint8List> exportBook(Database db) => db.transaction((tx) async {
-  final data = <String, Object>{'qingji': 2};
+  final data = <String, Object>{'qingji': 3};
   for (final table in _tables) {
     data[table] = await tx.query(table, orderBy: 'rowid');
   }
@@ -35,7 +36,8 @@ void _check(bool valid) {
 Map<String, List<RowData>> readBook(Uint8List bytes) {
   _check(bytes.length <= backupLimit);
   final data = jsonDecode(utf8.decode(bytes)) as RowData;
-  _check(data['qingji'] == 1 || data['qingji'] == 2);
+  _check([1, 2, 3].contains(data['qingji']));
+  if (data['qingji'] == 2) data['account_options'] = [];
   if (data['qingji'] == 1) {
     for (final t in _tables.skip(_v1.length)) {
       data[t] = [];
@@ -55,9 +57,7 @@ void _validate(RowData row) {
     _check(row['income'] == 0 || row['income'] == 1);
   }
   if (row.containsKey('opening')) {
-    _check(
-      (row['opening'] as int) >= 0 && (row['opening'] as int) < 1000000000000,
-    );
+    _check((row['opening'] as int).abs() < 1000000000000);
   }
   if (row.containsKey('flow')) _check(flows.contains(row['flow']));
   if (row.containsKey('photo')) {
@@ -93,6 +93,28 @@ void _validate(RowData row) {
 // 只写入本地表结构允许的字段，任一步失败则回滚整个账本。
 Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
     db.transaction((tx) async {
+      final accounts = {for (final row in book['accounts']!) row['id']: row};
+      for (final options in book['account_options']!) {
+        final row = accounts[options['account']]!;
+        final original = options['original'] as int;
+        _check(original >= 0 && original < 1000000000000);
+        _check(currencies.containsKey(options['currency']));
+        _check(options['currency'] != 'CNY' || options['rate'] == '1');
+        _check(
+          openingCents(
+                original,
+                row['kind'] as String,
+                options['rate'] as String,
+              ) ==
+              row['opening'],
+        );
+        _check(
+          validFee(options['purchase'] as String) &&
+              validFee(options['redemption'] as String),
+        );
+        _check(RegExp(r'^(\d{4})?$').hasMatch(options['tail'] as String));
+        _check(categoryIcons.containsKey(options['badge']));
+      }
       for (final t in _tables.reversed) {
         await tx.delete(t);
       }
@@ -126,6 +148,7 @@ Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
         }
         await batch.commit(noResult: true);
       }
+      await ensureVisibleAccount(tx);
       _check((await tx.rawQuery('PRAGMA foreign_key_check')).isEmpty);
       _check(
         (await tx.rawQuery(

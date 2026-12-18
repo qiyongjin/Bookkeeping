@@ -14,7 +14,10 @@ void main() {
     final db = await tester.runAsync(
       () => databaseFactoryFfiNoIsolate.openDatabase(
         inMemoryDatabasePath,
-        options: OpenDatabaseOptions(version: 2, onCreate: createLedger),
+        options: OpenDatabaseOptions(
+          version: ledgerVersion,
+          onCreate: createLedger,
+        ),
       ),
     );
     expect(db, isNotNull);
@@ -103,19 +106,23 @@ void main() {
     await tap('我的');
     await tap('账户管理');
     await hit(find.byTooltip('新建'));
-    aligned('账户名称', '请输入账户名称');
-    aligned('初始余额', '请输入金额');
-    await tap('账户组');
-    aligned('账户组名称', '请输入账户组名称');
+    await tap('新建分组');
+    aligned('分组名称', '请输入分组名称');
     await tester.enterText(find.byType(TextFormField).first, '旅行');
     await settle();
-    await tap('保存账户组');
+    await tap('保存分组');
     expect(find.text('旅行'), findsOneWidget);
     await hit(find.byTooltip('新建'));
+    await tap('储蓄卡');
+    expect(find.text('其他银行'), findsOneWidget);
+    await tap('储蓄卡');
+    await tap('现金');
+    aligned('账户名称', '请输入账户名称');
+    aligned('初始余额', '请输入金额');
     await tester.enterText(find.byType(TextFormField).first, '零钱包');
-    await tap('所属账户组');
+    await tap('分组');
     await tap('旅行');
-    await tester.enterText(find.byType(TextFormField).last, '50');
+    await tester.enterText(find.byKey(const ValueKey('初始余额')), '50');
     await settle();
     await tap('保存账户');
     expect(find.text('零钱包'), findsOneWidget);
@@ -174,7 +181,7 @@ void main() {
     expect(find.text('编辑账户'), findsOneWidget);
     expect(find.text('支付宝'), findsWidgets);
     await tester.enterText(find.byType(TextFormField).first, '支付宝钱包');
-    await tester.enterText(find.byType(TextFormField).last, '80.25');
+    await tester.enterText(find.byKey(const ValueKey('初始余额')), '80.25');
     await settle();
     await tap('保存修改');
     expect(find.text('支付宝钱包'), findsOneWidget);
@@ -215,6 +222,9 @@ void main() {
     expect(after.firstWhere((a) => a['name'] == '微信零钱')['balance'], 1202);
     await tap('财报');
     centered('基础统计');
+    expect(find.byIcon(Icons.file_download_outlined), findsNothing);
+    expect(find.byIcon(Icons.ios_share), findsNothing);
+    expect(tester.getCenter(find.byType(FittedBox).first).dx, closeTo(191, 1));
     await tap('分类');
     centered('分类');
     await tester.pumpWidget(const SizedBox.shrink());
