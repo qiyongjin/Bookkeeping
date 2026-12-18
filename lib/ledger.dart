@@ -71,11 +71,13 @@ Future<void> createLedger(Database db, int version) async {
     }
   }
   await batch.commit(noResult: true);
+  if (version >= 2) await upgradeLedger(db, 1, version);
 }
 
 Future<Database> openLedger() async => openDatabase(
   'qingji.db',
-  version: 1,
+  version: 2,
+  onUpgrade: upgradeLedger,
   onCreate: createLedger,
   onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
 );
@@ -122,8 +124,90 @@ Future<void> postDue(Database db, DateTime now) async {
   });
 }
 
-Future<List<RowData>> balances(Database db) => db.rawQuery("""
-  SELECT a.*, a.opening + coalesce(sum(CASE WHEN e.income = 1 THEN e.amount ELSE -e.amount END),0) balance
-  FROM accounts a LEFT JOIN entries e ON e.account=a.id
-  GROUP BY a.id ORDER BY a.id
+const dimensions = {'members': '成员', 'projects': '项目', 'merchants': '商家'};
+const flows = ['收支', '转账', '余额', '借入', '借出', '还款', '收款', '代付', '报销'];
+
+Future<void> upgradeLedger(Database db, int old, int version) async {
+  if (old >= 2) return;
+  for (final table in dimensions.keys) {
+    await db.execute('CREATE TABLE $table(name TEXT PRIMARY KEY NOT NULL)');
+  }
+  await db.execute("""CREATE TABLE entry_info(
+ entry INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+ flow TEXT NOT NULL, target INTEGER REFERENCES accounts(id),
+ members TEXT REFERENCES members(name), projects TEXT REFERENCES projects(name),
+ merchants TEXT REFERENCES merchants(name),
+ CHECK ((flow='转账') = (target IS NOT NULL)))""");
+  await db.execute(
+    'CREATE TABLE receipts(entry INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, photo TEXT NOT NULL)',
+  );
+  await db.execute('CREATE INDEX by_account ON entries(account)');
+}
+
+Future<List<RowData>> balances(DatabaseExecutor db) => db.rawQuery("""
+  SELECT a.*, a.opening + coalesce(sum(p.delta),0) balance
+  FROM accounts a LEFT JOIN (
+   SELECT account, CASE WHEN income=1 THEN amount ELSE -amount END delta FROM entries
+   UNION ALL SELECT i.target, e.amount FROM entry_info i JOIN entries e ON e.id=i.entry WHERE i.target IS NOT NULL
+  ) p ON a.id=p.account GROUP BY a.id ORDER BY a.id
 """);
+
+Future<List<RowData>> transactions(
+  Database db,
+  DateTime from,
+  DateTime until,
+) => db.rawQuery(
+  """
+ SELECT e.*,coalesce(i.flow,'收支') flow,i.target,i.members,i.projects,i.merchants,
+ a.name accountName,a.bucket,t.name targetName,r.entry receipt
+ FROM entries e JOIN accounts a ON a.id=e.account
+ LEFT JOIN entry_info i ON e.id=i.entry LEFT JOIN accounts t ON i.target=t.id
+ LEFT JOIN receipts r ON e.id=r.entry
+ WHERE e.at>=? AND e.at<? ORDER BY e.at DESC,e.id DESC
+ """,
+  [from.toIso8601String(), until.toIso8601String()],
+);
+
+Future<void> recordEntry(
+  Database db,
+  RowData fields, {
+  String flow = '收支',
+  int? target,
+  Map<String, String> tags = const {},
+  String? photo,
+}) => db.transaction((tx) async {
+  if (!flows.contains(flow) ||
+      flow == '转账' && (target == null || target == fields['account'])) {
+    throw const FormatException('请选择不同的转入账户');
+  }
+  final row = {...fields};
+  if (flow == '余额') {
+    final current =
+        (await balances(tx))
+                .firstWhere((a) => a['id'] == row['account'])['balance']
+            as int;
+    final delta = (row['amount'] as int) - current;
+    if (delta == 0) throw const FormatException('余额没有变化');
+    row['income'] = delta > 0 ? 1 : 0;
+    row['amount'] = delta.abs();
+  }
+  if (flow == '转账') row['income'] = 0;
+  final id = await tx.insert('entries', row);
+  if (flow != '收支' || tags.isNotEmpty) {
+    final extra = <String, Object?>{
+      'entry': id,
+      'flow': flow,
+      'target': target,
+    };
+    for (final table in dimensions.keys) {
+      final name = tags[table]?.trim() ?? '';
+      if (name.isEmpty) continue;
+      await tx.insert(table, {
+        'name': name,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      extra[table] = name;
+    }
+    await tx.insert('entry_info', extra);
+  }
+  if (photo != null) await tx.insert('receipts', {'entry': id, 'photo': photo});
+});

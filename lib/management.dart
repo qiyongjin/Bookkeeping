@@ -258,8 +258,10 @@ class _NewCategoryState extends State<NewCategory> with Saving {
     ],
     save: button(
       '保存分类',
-      name.isEmpty || saving
+      saving
           ? null
+          : name.isEmpty
+          ? () => message(context, '请输入分类名称')
           : () => save(() async {
               await widget.db.insert('categories', {
                 'income': income,
@@ -274,7 +276,7 @@ class _NewCategoryState extends State<NewCategory> with Saving {
 
 class Accounts extends StatelessWidget {
   const Accounts({
-    required this.transfer,
+    this.transfer,
     super.key,
     required this.groups,
     required this.accounts,
@@ -283,7 +285,7 @@ class Accounts extends StatelessWidget {
   final List<String> groups;
   final List<RowData> accounts;
   final ValueChanged<String> add;
-  final VoidCallback transfer;
+  final VoidCallback? transfer;
   int sum(Iterable<RowData> list) =>
       list.fold(0, (v, r) => v + (r['balance'] as int));
   @override
@@ -311,7 +313,8 @@ class Accounts extends StatelessWidget {
       for (final g in groups)
         group(context, g, accounts.where((a) => a['bucket'] == g)),
       gap(),
-      TextButton(onPressed: transfer, child: const Text('本地迁移')),
+      if (transfer != null)
+        TextButton(onPressed: transfer, child: const Text('本地迁移')),
     ],
   );
   Widget group(BuildContext c, String g, Iterable<RowData> rows) => Column(
@@ -380,13 +383,23 @@ class NewAccount extends StatefulWidget {
 class _NewAccountState extends State<NewAccount> with Saving {
   int type = 0;
   late String group = widget.group ?? widget.groups.first;
-  String name = '', kind = '电子钱包', opening = '0';
+  String name = '', kind = '电子钱包', opening = '';
   @override
   Widget build(BuildContext c) => page(
     c,
     '添加账户',
     [
-      segment(['子账户', '账户组'], type, (i) => setState(() => type = i)),
+      segment(
+        ['子账户', '账户组'],
+        type,
+        (i) => setState(() {
+          if (i != type) {
+            name = '';
+            opening = '';
+            type = i;
+          }
+        }),
+      ),
       gap(28),
       panel(
         Column(
@@ -410,7 +423,9 @@ class _NewAccountState extends State<NewAccount> with Saving {
               label('初始余额', size: 13),
               FittedBox(
                 child: label(
-                  '¥ ${money(cents(opening) ?? 0)}',
+                  opening.isEmpty
+                      ? '请输入初始余额'
+                      : '¥ ${money(cents(opening) ?? 0)}',
                   size: 26,
                   bold: true,
                 ),
@@ -457,10 +472,12 @@ class _NewAccountState extends State<NewAccount> with Saving {
     ],
     save: button(
       type == 0 ? '保存账户' : '保存账户组',
-      name.isEmpty || saving
+      saving
           ? null
+          : name.isEmpty
+          ? () => message(context, '请输入名称')
           : () {
-              if (type == 0 && cents(opening) == null) {
+              if (type == 0 && opening.isNotEmpty && cents(opening) == null) {
                 return message(c, '金额最多两位小数');
               }
               save(() async {
@@ -471,7 +488,7 @@ class _NewAccountState extends State<NewAccount> with Saving {
                     'name': name,
                     'kind': kind,
                     'bucket': group,
-                    'opening': cents(opening),
+                    'opening': cents(opening) ?? 0,
                   });
                 }
               });

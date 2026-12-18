@@ -15,8 +15,10 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.qiyongjin.bookkeeping"
+        // 试用包与旧版并存，避免测试签名变化导致用户卸载原账本。
+        val preview = System.getenv("BOOKKEEPING_PREVIEW") == "true"
+        applicationId = if (preview) "com.qiyongjin.bookkeeping.preview02" else "com.qiyongjin.bookkeeping"
+        manifestPlaceholders["appLabel"] = if (preview) "轻记 0.2" else "轻记"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

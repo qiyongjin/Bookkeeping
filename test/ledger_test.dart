@@ -40,7 +40,7 @@ void main() {
     sqfliteFfiInit();
     final db = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
-      options: OpenDatabaseOptions(version: 1, onCreate: createLedger),
+      options: OpenDatabaseOptions(version: 2, onCreate: createLedger),
     );
     addTearDown(db.close);
     final time = DateTime(2026, 12, 15, 8);
@@ -76,7 +76,7 @@ void main() {
     sqfliteFfiInit();
     final db = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
-      options: OpenDatabaseOptions(version: 1, onCreate: createLedger),
+      options: OpenDatabaseOptions(version: 2, onCreate: createLedger),
     );
     addTearDown(db.close);
     final t = DateTime(2026, 12, 1, 8);

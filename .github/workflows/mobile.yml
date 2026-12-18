@@ -30,6 +30,8 @@ jobs:
       - run: flutter analyze && flutter test
         if: runner.os == 'Linux'
       - run: flutter build apk --release --target-platform android-arm64
+        env:
+          BOOKKEEPING_PREVIEW: 'true'
         if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'

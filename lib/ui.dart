@@ -212,7 +212,9 @@ Widget field(
 }) => Padding(
   padding: const EdgeInsets.symmetric(horizontal: 16),
   child: TextFormField(
+    key: ValueKey(title),
     initialValue: initial,
+    textInputAction: TextInputAction.done,
     keyboardType: number
         ? const TextInputType.numberWithOptions(decimal: true)
         : TextInputType.text,
@@ -221,6 +223,7 @@ Widget field(
     maxLength: number ? 13 : 40,
     decoration: InputDecoration(
       labelText: title,
+      hintText: number ? '请输入金额' : '请输入$title',
       counterText: '',
       floatingLabelBehavior: FloatingLabelBehavior.always,
       border: InputBorder.none,
@@ -255,8 +258,13 @@ Widget page(
       ? null
       : SafeArea(
           top: false,
-          minimum: const EdgeInsets.fromLTRB(22, 8, 22, 20),
-          child: save,
+          minimum: const EdgeInsets.fromLTRB(22, 8, 22, 16),
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: save,
+          ),
         ),
 );
 
@@ -284,8 +292,10 @@ Future<T?> choose<T>(
 );
 
 void message(BuildContext c, String text) => ScaffoldMessenger.of(c)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text)));
+  ..removeCurrentSnackBar()
+  ..showSnackBar(
+    SnackBar(content: Text(text), duration: const Duration(milliseconds: 1400)),
+  );
 Future<bool> confirm(
   BuildContext context,
   String text, {
@@ -312,12 +322,25 @@ Future<bool> confirm(
 
 mixin Saving<T extends StatefulWidget> on State<T> {
   bool saving = false;
-  Future<void> save(Future<void> Function() write) async {
+  Future<void> save(
+    Future<void> Function() write, {
+    VoidCallback? again,
+    String success = '已保存',
+  }) async {
     if (saving) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => saving = true);
     try {
       await write();
-      if (mounted) Navigator.pop(context, true);
+      if (!mounted) return;
+      message(context, success);
+      if (again != null) {
+        again();
+      } else {
+        Navigator.pop(context, true);
+      }
+    } on FormatException catch (e) {
+      if (mounted) message(context, e.message);
     } on DatabaseException catch (e) {
       if (mounted) {
         message(
@@ -325,6 +348,8 @@ mixin Saving<T extends StatefulWidget> on State<T> {
           e.isUniqueConstraintError() ? '名称已存在' : '保存失败，请检查存储空间',
         );
       }
+    } catch (_) {
+      if (mounted) message(context, '保存失败，请重试');
     } finally {
       if (mounted) setState(() => saving = false);
     }

@@ -223,7 +223,9 @@ class _TemplatePageState extends State<TemplatePage> with Saving {
               gap(),
               FittedBox(
                 child: label(
-                  '¥ ${money(cents(d.amount) ?? 0)}',
+                  d.amount.isEmpty
+                      ? '请输入金额'
+                      : '¥ ${money(cents(d.amount) ?? 0)}',
                   size: 29,
                   bold: true,
                 ),
@@ -249,24 +251,11 @@ class _TemplatePageState extends State<TemplatePage> with Saving {
                 number: true,
               ),
               line('支出分类', d.category, () async {
-                final rows = d.categories.where((r) => r['income'] == 0);
-                if (rows.isEmpty) return message(context, '请先添加支出分类');
-                final r = await choose(context, '支出分类', {
-                  for (final r in rows)
-                    r: [
-                      r['parent'],
-                      if (r['child'] != '') r['child'],
-                    ].join(' / '),
-                });
-                if (r != null && mounted) {
-                  setState(() {
-                    d.parent = r['parent'] as String;
-                    d.child = r['child'] as String;
-                  });
-                }
+                await d.pickCategory(context, widget.db);
+                if (mounted) setState(() {});
               }),
               line('付款账户', d.accountName, () async {
-                await d.pickAccount(context);
+                await d.pickAccount(context, widget.db);
                 if (mounted) setState(() {});
               }),
               field('备注', (v) => d.note = v, initial: d.note),
@@ -316,7 +305,21 @@ class _TemplatePageState extends State<TemplatePage> with Saving {
             child: label('删除模板', color: LedgerColors.danger),
           ),
       ],
-      save: button('保存模板', saving || title.isEmpty || !d.valid ? null : submit),
+      save: button(
+        '保存模板',
+        saving
+            ? null
+            : () {
+                if (title.isEmpty) return message(context, '请输入模板名称');
+                if (!d.valid) {
+                  return message(
+                    context,
+                    d.selected == null ? '请选择分类' : '请输入大于零的金额，最多两位小数',
+                  );
+                }
+                submit();
+              },
+      ),
     );
   }
 }
@@ -412,7 +415,10 @@ class _SchedulePageState extends State<SchedulePage> {
               lines: 1,
             ),
             subtitle: label(d.category, size: 12, lines: 1),
-            trailing: label('−${money(cents(d.amount) ?? 0)}', bold: true),
+            trailing: label(
+              d.amount.isEmpty ? '未填写金额' : '−${money(cents(d.amount) ?? 0)}',
+              bold: true,
+            ),
           ),
         ),
         section('重复频率'),

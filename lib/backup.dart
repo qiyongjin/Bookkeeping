@@ -6,11 +6,19 @@ import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
 import 'schedule.dart';
 
-const _tables = ['groups_', 'accounts', 'categories', 'templates', 'entries'];
+const _v1 = ['groups_', 'accounts', 'categories', 'templates', 'entries'];
+const _tables = [
+  ..._v1,
+  'members',
+  'projects',
+  'merchants',
+  'entry_info',
+  'receipts',
+];
 const backupLimit = 20 * 1024 * 1024;
 
 Future<Uint8List> exportBook(Database db) => db.transaction((tx) async {
-  final data = <String, Object>{'qingji': 1};
+  final data = <String, Object>{'qingji': 2};
   for (final table in _tables) {
     data[table] = await tx.query(table, orderBy: 'rowid');
   }
@@ -26,7 +34,12 @@ void _check(bool valid) {
 Map<String, List<RowData>> readBook(Uint8List bytes) {
   _check(bytes.length <= backupLimit);
   final data = jsonDecode(utf8.decode(bytes)) as RowData;
-  _check(data['qingji'] == 1);
+  _check(data['qingji'] == 1 || data['qingji'] == 2);
+  if (data['qingji'] == 1) {
+    for (final t in _tables.skip(_v1.length)) {
+      data[t] = [];
+    }
+  }
   final book = {for (final t in _tables) t: (data[t] as List).cast<RowData>()};
   _check(book['accounts']!.isNotEmpty && book['groups_']!.isNotEmpty);
   return book;
@@ -45,9 +58,13 @@ void _validate(RowData row) {
       (row['opening'] as int) >= 0 && (row['opening'] as int) < 1000000000000,
     );
   }
+  if (row.containsKey('flow')) _check(flows.contains(row['flow']));
+  if (row.containsKey('photo')) {
+    _check(base64Decode(row['photo'] as String).isNotEmpty);
+  }
   if (row.containsKey('amount')) {
     _check(
-      (row['amount'] as int) > 0 && (row['amount'] as int) < 1000000000000,
+      (row['amount'] as int) > 0 && (row['amount'] as int) < 9007199254740991,
     );
   }
   for (final key in ['at', 'start', 'until', 'due']) {
@@ -90,6 +107,10 @@ Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
             if (value == null &&
                 const {
                   'source',
+                  'target',
+                  'members',
+                  'projects',
+                  'merchants',
                   'rule',
                   'start',
                   'until',
@@ -105,6 +126,11 @@ Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
         await batch.commit(noResult: true);
       }
       _check((await tx.rawQuery('PRAGMA foreign_key_check')).isEmpty);
+      _check(
+        (await tx.rawQuery(
+          'SELECT 1 FROM entry_info i JOIN entries e ON i.entry=e.id WHERE i.target=e.account OR (i.target IS NOT NULL AND e.income<>0) LIMIT 1',
+        )).isEmpty,
+      );
       await tx.execute(
         'UPDATE entries SET source=NULL WHERE source NOT IN (SELECT id FROM templates)',
       );

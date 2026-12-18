@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'reports.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,14 +74,10 @@ class _HomeState extends State<Home> {
         store.query('groups_', orderBy: 'rowid'),
         store.query('categories', orderBy: 'rowid'),
         store.query('templates', orderBy: 'due IS NULL, due, id DESC'),
-        store.query(
-          'entries',
-          where: 'at>=? AND at<?',
-          whereArgs: [
-            date(DateTime(month.year, month.month)),
-            date(DateTime(month.year, month.month + 1)),
-          ],
-          orderBy: 'at DESC, id DESC',
+        transactions(
+          store,
+          DateTime(month.year, month.month),
+          DateTime(month.year, month.month + 1),
         ),
       ]);
       if (!mounted || id != request) return;
@@ -126,12 +125,8 @@ class _HomeState extends State<Home> {
       existing: row,
     ),
   );
-  void addCategory([String parent = '']) => open(
-    NewCategory(db: db!, rows: categories, income: income, parent: parent),
-  );
   void addAccount([String? group]) =>
       open(NewAccount(db: db!, groups: groups, group: group));
-  int income = 0;
 
   Future<void> transfer() async {
     final action = await choose(context, '本地迁移 · 文件未加密', {
@@ -208,52 +203,46 @@ class _HomeState extends State<Home> {
     if (accounts.isEmpty) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final heading = ['日常账本', '分类管理', '', '支出模板', '我的账户'][tab];
+    final heading = ['日常账本', '财报', '', '支出模板', '我的账户'][tab];
     return Scaffold(
-      appBar: AppBar(
-        centerTitle: false,
-        titleSpacing: 22,
-        title: label(heading, size: 24, bold: true),
-        actions: [
-          if (tab == 0)
-            TextButton(
-              style: TextButton.styleFrom(backgroundColor: paper),
-              onPressed: changeMonth,
-              child: label('${month.year} 年 ${month.month} 月', size: 14),
-            )
-          else
-            IconButton.outlined(
-              tooltip: '新建',
-              onPressed: () {
-                if (tab == 1) addCategory();
-                if (tab == 3) editTemplate();
-                if (tab == 4) addAccount();
-              },
-              style: IconButton.styleFrom(
-                backgroundColor: paper,
-                side: const BorderSide(color: blue),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              icon: glyph('plus', 20),
+      appBar: tab == 1
+          ? null
+          : AppBar(
+              centerTitle: false,
+              titleSpacing: 22,
+              title: label(heading, size: 24, bold: true),
+              actions: [
+                if (tab == 0)
+                  TextButton(
+                    style: TextButton.styleFrom(backgroundColor: paper),
+                    onPressed: changeMonth,
+                    child: label('${month.year} 年 ${month.month} 月', size: 14),
+                  )
+                else
+                  IconButton.outlined(
+                    tooltip: '新建',
+                    onPressed: () {
+                      if (tab == 3) editTemplate();
+                      if (tab == 4) addAccount();
+                    },
+                    style: IconButton.styleFrom(
+                      backgroundColor: paper,
+                      side: const BorderSide(color: blue),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: glyph('plus', 20),
+                  ),
+                const SizedBox(width: 20),
+              ],
             ),
-          const SizedBox(width: 20),
-        ],
-      ),
       body: SafeArea(
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
           child: switch (tab) {
-            1 => Categories(
-              db: db!,
-              rows: categories,
-              income: income,
-              select: (i) => setState(() => income = i),
-              add: addCategory,
-              refresh: refresh,
-            ),
+            1 => Reports(db: db!, year: month.year, revision: request),
             3 => Templates(rows: templates, edit: editTemplate, record: entry),
             4 => Accounts(
               groups: groups,
@@ -273,7 +262,7 @@ class _HomeState extends State<Home> {
             height: 74,
             child: Row(
               children: [
-                for (final (i, name) in ['明细', '分类', '记一笔', '模板', '账户'].indexed)
+                for (final (i, name) in ['明细', '财报', '记一笔', '模板', '账户'].indexed)
                   Expanded(
                     child: Semantics(
                       label: i == 2 ? name : null,
@@ -305,17 +294,27 @@ class _HomeState extends State<Home> {
                                           : null,
                                       borderRadius: BorderRadius.circular(14),
                                     ),
-                                    child: glyph(
-                                      [
-                                        i == tab ? 'bookopen_on' : 'bookopen',
-                                        'grid',
-                                        'plus',
-                                        i == tab ? 'layers_on' : 'layers_nav',
-                                        'creditcard',
-                                      ][i],
-                                      21,
-                                      i == tab ? action : muted,
-                                    ),
+                                    child: i == 1
+                                        ? Icon(
+                                            Icons.bar_chart_rounded,
+                                            size: 23,
+                                            color: tab == 1 ? action : muted,
+                                          )
+                                        : glyph(
+                                            [
+                                              i == tab
+                                                  ? 'bookopen_on'
+                                                  : 'bookopen',
+                                              'grid',
+                                              'plus',
+                                              i == tab
+                                                  ? 'layers_on'
+                                                  : 'layers_nav',
+                                              'creditcard',
+                                            ][i],
+                                            21,
+                                            i == tab ? action : muted,
+                                          ),
                                   ),
                                   gap(3),
                                   label(
@@ -348,7 +347,7 @@ class _HomeState extends State<Home> {
     final daily = <String, List<RowData>>{};
     final totals = [0, 0];
     for (final r in entries) {
-      totals[r['income'] as int] += r['amount'] as int;
+      if (r['flow'] == '收支') totals[r['income'] as int] += r['amount'] as int;
       (daily[(r['at'] as String).substring(0, 10)] ??= []).add(r);
     }
     final now = DateTime.now();
@@ -413,10 +412,12 @@ class _HomeState extends State<Home> {
             : day == date(DateTime(now.year, now.month, now.day - 1))
             ? '昨天  '
             : '';
-        final sum = rows.fold<int>(
-          0,
-          (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
-        );
+        final sum = rows
+            .where((e) => e['flow'] == '收支')
+            .fold<int>(
+              0,
+              (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
+            );
         return Column(
           children: [
             section(
@@ -434,9 +435,13 @@ class _HomeState extends State<Home> {
   Widget transaction(RowData r) {
     final a = accounts.firstWhere((a) => a['id'] == r['account']);
     final description =
-        '${r['parent']} · ${a['name']}  ${clock(parseDate(r['at'])!)}';
+        '${r['parent']} · ${a['name']}${r['targetName'] == null ? '' : ' → ${r['targetName']}'}  ${clock(parseDate(r['at'])!)}';
     final amount =
-        '${r['income'] == 1 ? '+' : '−'}${money(r['amount'] as int)}';
+        '${r['target'] != null
+            ? '↔ '
+            : r['income'] == 1
+            ? '+'
+            : '−'}${money(r['amount'] as int)}';
     return ListTile(
       leading: badge(r['icon'] as String),
       title: label(
@@ -452,11 +457,36 @@ class _HomeState extends State<Home> {
         color: r['income'] == 1 ? action : ink,
       ),
       onTap: () async {
+        final photo = r['receipt'] == null
+            ? null
+            : (await db!.query(
+                    'receipts',
+                    where: 'entry=?',
+                    whereArgs: [r['id']],
+                  )).firstOrNull?['photo']
+                  as String?;
+        if (!mounted) return;
         final remove = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(amount),
-            content: Text('$description\n${r['note']}'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(description),
+                if (r['note'] != '') Text(r['note'] as String),
+                for (final item in dimensions.entries)
+                  if (r[item.key] != null)
+                    Text('${item.value}  ${r[item.key]}'),
+                if (photo != null)
+                  Image.memory(
+                    base64Decode(photo),
+                    errorBuilder: (_, _, _) => const Text('无法显示图片'),
+                  ),
+              ],
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, true),

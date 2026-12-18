@@ -1,0 +1,100 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bookkeeping/backup.dart';
+import 'package:bookkeeping/ledger.dart';
+import 'package:bookkeeping/reports.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  test('旧版文件升级、保存重开、财报及转账核对', () async {
+    sqfliteFfiInit();
+    final dir = await Directory.systemTemp.createTemp('qingji_test_');
+    final path = '${dir.path}/test.db';
+    Future<Database> open(int v) => databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: v,
+        onCreate: createLedger,
+        onUpgrade: upgradeLedger,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
+      ),
+    );
+    var db = await open(1);
+    addTearDown(() async {
+      if (db.isOpen) await db.close();
+      await dir.delete(recursive: true);
+    });
+    final fields = {
+      'parent': '餐饮',
+      'child': '午餐',
+      'amount': 2500,
+      'account': 1,
+      'icon': 'coffee',
+      'note': '面',
+      'at': DateTime(2026, 12, 18).toIso8601String(),
+      'income': 0,
+    };
+    await db.insert('entries', fields);
+    final old = utf8.encode(
+      jsonEncode({
+        'qingji': 1,
+        for (final table in [
+          'accounts',
+          'groups_',
+          'categories',
+          'templates',
+          'entries',
+        ])
+          table: await db.query(table),
+      }),
+    );
+    await db.close();
+    db = await open(2);
+    expect((await balances(db)).first['balance'], -2500);
+    await recordEntry(
+      db,
+      {...fields, 'amount': 12500, 'income': 1, 'parent': '工资', 'child': ''},
+      tags: {'members': '小七', 'merchants': '公司', 'projects': '开发'},
+      photo: 'YWJj',
+    );
+    await recordEntry(db, {...fields, 'amount': 2000}, flow: '转账', target: 2);
+    await expectLater(
+      recordEntry(db, fields, flow: '转账', target: 1),
+      throwsFormatException,
+    );
+    await db.close();
+    db = await open(2);
+    final accounts = await balances(db);
+    expect(accounts.map((e) => e['balance']), [8000, 2000, 0]);
+    final rows = await transactions(db, DateTime(2026), DateTime(2027));
+    expect(rows.length, 3);
+    expect((await transactions(db, DateTime(2025), DateTime(2026))).length, 0);
+    for (final (i, key) in [
+      '工资',
+      '工资',
+      '日常资金 / 微信零钱',
+      '小七',
+      '开发',
+      '公司',
+    ].indexed) {
+      final report = ReportData(rows, i);
+      expect(report.totals, [2500, 12500]);
+      expect(report.parts[1][key], 12500);
+      expect(report.csv(2026), contains('125.00'));
+    }
+    final bytes = await exportBook(db);
+    await recordEntry(db, {...fields, 'amount': 0}, flow: '余额');
+    expect((await balances(db)).first['balance'], 0);
+    await db.delete('entries');
+    expect(await db.query('receipts'), isEmpty);
+    expect(await db.query('entry_info'), isEmpty);
+    await restoreBook(db, readBook(bytes));
+    expect((await balances(db)).first['balance'], 8000);
+    expect((await db.query('receipts')).first['photo'], 'YWJj');
+    await restoreBook(db, readBook(old));
+    expect((await balances(db)).first['balance'], -2500);
+    expect(await db.query('entry_info'), isEmpty);
+  });
+}

@@ -1,0 +1,376 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'ledger.dart';
+import 'ui.dart';
+
+const reportTabs = ['基础统计', '分类', '账户', '成员', '项目', '商家'];
+
+class ReportData {
+  final List<RowData> rows;
+  final totals = [0, 0];
+  final int dimension;
+  final parts = [<String, int>{}, <String, int>{}];
+  final icons = <String, String>{};
+  ReportData(this.rows, this.dimension) {
+    for (final r in rows) {
+      if (r['flow'] != '收支') continue;
+      final side = r['income'] as int, amount = r['amount'] as int;
+      totals[side] += amount;
+      final name = switch (dimension) {
+        0 => r['parent'] as String,
+        1 => [r['parent'], if (r['child'] != '') r['child']].join(' / '),
+        2 => '${r['bucket']} / ${r['accountName']}',
+        _ => r[dimensions.keys.elementAt(dimension - 3)] as String? ?? '未填写',
+      };
+      parts[side].update(name, (n) => n + amount, ifAbsent: () => amount);
+      icons[name] = dimension < 2
+          ? r['icon'] as String
+          : ['creditcard', 'heart', 'layers', 'shoppingbag'][dimension - 2];
+    }
+  }
+  List<MapEntry<String, int>> ranking(int side) =>
+      parts[side].entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  String csv(int year) {
+    final lines = ['年份,维度,收支,分组,金额（元）,占比'];
+    for (final side in [1, 0]) {
+      for (final e in ranking(side)) {
+        final name = e.key.replaceAll('"', '""');
+        final safe = RegExp(r'^\s*[-=+@]').hasMatch(name) ? "'$name" : name;
+        lines.add(
+          '$year,${reportTabs[dimension]},${side == 1 ? '收入' : '支出'},"$safe",${money(e.value).replaceAll(',', '')},${(100 * e.value / totals[side]).toStringAsFixed(2)}%',
+        );
+      }
+    }
+    return '\uFEFF${lines.join('\r\n')}';
+  }
+}
+
+class Reports extends StatefulWidget {
+  const Reports({
+    super.key,
+    required this.db,
+    required this.year,
+    required this.revision,
+  });
+  final Database db;
+  final int year, revision;
+  @override
+  State<Reports> createState() => _ReportsState();
+}
+
+class _ReportsState extends State<Reports> {
+  late int year = widget.year;
+  int dimension = 0;
+  bool hidden = false;
+  late Future<List<RowData>> query = load();
+  Future<List<RowData>> load() =>
+      transactions(widget.db, DateTime(year), DateTime(year + 1));
+  @override
+  void didUpdateWidget(Reports old) {
+    super.didUpdateWidget(old);
+    if (old.revision != widget.revision) query = load();
+  }
+
+  void changeYear(int y) => setState(() {
+    year = y;
+    query = load();
+  });
+  Future<void> pickYear() async {
+    final selected = await showDialog<DateTime>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('选择年份'),
+        content: SizedBox(
+          width: 300,
+          height: 300,
+          child: YearPicker(
+            firstDate: DateTime(1900),
+            lastDate: DateTime(2200),
+            selectedDate: DateTime(year),
+            onChanged: (d) => Navigator.pop(ctx, d),
+          ),
+        ),
+      ),
+    );
+    if (selected != null && mounted) changeYear(selected.year);
+  }
+
+  Future<void> export(ReportData data, bool share) async {
+    if (hidden) return message(context, '请先显示金额');
+    if (data.totals.every((v) => v == 0)) return message(context, '本年暂无收支');
+    try {
+      final bytes = utf8.encode(data.csv(year));
+      final name = '$year-${reportTabs[dimension]}.csv';
+      if (share) {
+        final box = context.findRenderObject() as RenderBox;
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile.fromData(bytes, mimeType: 'text/csv')],
+            fileNameOverrides: [name],
+            sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          ),
+        );
+      } else {
+        final saved = await FilePicker.saveFile(
+          fileName: name,
+          bytes: bytes,
+          mimeType: 'text/csv',
+        );
+        if (saved != null && mounted) message(context, '已导出');
+      }
+    } catch (_) {
+      if (mounted) message(context, '操作失败，请重试');
+    }
+  }
+
+  String total(int n) => hidden ? '••••' : money(n);
+  Widget breakdown(ReportData data, int side) {
+    final title = dimension == 0
+        ? (side == 1 ? '收入来源' : '支出分布')
+        : '${reportTabs[dimension]}${side == 1 ? '收入' : '支出'}';
+    final list = data.ranking(side);
+    return panel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          label(title, bold: true, size: 16),
+          gap(10),
+          if (list.isEmpty) label('暂无记录', color: muted, size: 13),
+          for (final (i, item) in list.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                children: [
+                  badge(data.icons[item.key]!, size: 32),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: label(item.key, size: 13, lines: 2),
+                            ),
+                            label(
+                              '${(item.value / data.totals[side] * 100).toStringAsFixed(2)}%',
+                              color: muted,
+                              size: 11,
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: label(
+                                  total(item.value),
+                                  bold: true,
+                                  size: 14,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        gap(5),
+                        LinearProgressIndicator(
+                          value: item.value / data.totals[side],
+                          color: [blue, lilac, pink][i % 3],
+                          backgroundColor: bg,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      padding: 16,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<RowData>>(
+    future: query,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Center(
+          child: TextButton(
+            onPressed: () => changeYear(year),
+            child: const Text('财报加载失败，点击重试'),
+          ),
+        );
+      }
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final data = ReportData(snapshot.data!, dimension);
+      final sums = data.totals;
+      return Column(
+        children: [
+          Row(
+            children: [
+              Expanded(child: label('财报', size: 24, bold: true)),
+              TextButton(
+                onPressed: () async {
+                  final choice = await choose(context, '报表库', {
+                    for (final (i, s) in reportTabs.indexed) i: s,
+                  });
+                  if (choice != null && mounted) {
+                    setState(() => dimension = choice);
+                  }
+                },
+                style: TextButton.styleFrom(backgroundColor: paper),
+                child: const Text('报表库'),
+              ),
+              IconButton(
+                tooltip: '导出 CSV',
+                onPressed: () => export(data, false),
+                icon: const Icon(Icons.file_download_outlined),
+              ),
+              IconButton(
+                tooltip: '分享报表',
+                onPressed: () => export(data, true),
+                icon: const Icon(Icons.ios_share),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final (i, s) in reportTabs.indexed)
+                tap(
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Column(
+                      children: [
+                        label(
+                          s,
+                          size: 14,
+                          color: i == dimension ? action : muted,
+                          bold: i == dimension,
+                        ),
+                        gap(4),
+                        Container(
+                          height: 3,
+                          width: 23,
+                          color: i == dimension ? blue : Colors.transparent,
+                        ),
+                      ],
+                    ),
+                  ),
+                  () => setState(() => dimension = i),
+                ),
+            ],
+          ),
+          Expanded(
+            child: ListView(
+              key: ValueKey((year, dimension)),
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: '上一年',
+                      onPressed: year > 1900
+                          ? () => changeYear(year - 1)
+                          : null,
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    TextButton.icon(
+                      onPressed: pickYear,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                      label: label('$year 年', bold: true, size: 16),
+                    ),
+                    IconButton(
+                      tooltip: '下一年',
+                      onPressed: year < 2200
+                          ? () => changeYear(year + 1)
+                          : null,
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                  ],
+                ),
+                gap(6),
+                panel(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: label('年度结余', bold: true)),
+                          tap(
+                            Icon(
+                              hidden
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 21,
+                            ),
+                            () => setState(() => hidden = !hidden),
+                          ),
+                        ],
+                      ),
+                      gap(4),
+                      FittedBox(
+                        child: label(
+                          '¥ ${total(sums[1] - sums[0])}',
+                          size: 31,
+                          bold: true,
+                        ),
+                      ),
+                      gap(12),
+                      Row(
+                        children: [
+                          for (final i in [1, 0])
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: label(
+                                    '${i == 1 ? '总收入' : '总支出'}  ${total(sums[i])}',
+                                    size: 13,
+                                    bold: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  gradient: true,
+                  padding: 17,
+                ),
+                gap(10),
+                panel(
+                  Row(
+                    children: [
+                      const Icon(Icons.trending_up, color: action),
+                      const SizedBox(width: 10),
+                      Expanded(child: label('记账里程碑', bold: true, size: 14)),
+                      label('${data.rows.length} 笔', color: action, bold: true),
+                    ],
+                  ),
+                  padding: 14,
+                ),
+                gap(12),
+                breakdown(data, 1),
+                gap(12),
+                breakdown(data, 0),
+                gap(14),
+                label('转账、调余额、借贷、代付及报销只计笔数。', size: 12, color: muted),
+                gap(),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
