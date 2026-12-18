@@ -32,6 +32,67 @@ final lunch = <String, Object?>{
 };
 
 void main() {
+  testWidgets('跨年同月可独立展开，转账只计笔数', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 1050);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = (await tester.runAsync(memoryBook))!;
+    addTearDown(db.close);
+    final last = DateTime(now.year - 1, now.month).toIso8601String();
+    await tester.runAsync(() async {
+      await recordEntry(db, lunch);
+      await recordEntry(db, {
+        ...lunch,
+        'at': last,
+        'child': '晚餐',
+        'amount': 4567,
+      });
+      await recordEntry(
+        db,
+        {...lunch, 'at': last, 'child': '转账'},
+        flow: '转账',
+        target: 2,
+      );
+    });
+    Future<void> settle() async {
+      await tester.pump();
+      for (int i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    final current = find.byKey(ValueKey('month-${at.substring(0, 7)}'));
+    final older = find.byKey(ValueKey('month-${last.substring(0, 7)}'));
+    await tester.pumpWidget(Qingji(database: db));
+    await settle();
+    expect(find.text('午餐'), findsOneWidget);
+    expect(find.text('晚餐'), findsNothing);
+    expect(find.text('2 笔'), findsOneWidget);
+    expect(find.text('¥ −45.67'), findsOneWidget);
+    await tester.tap(older);
+    await settle();
+    expect(find.text('晚餐'), findsOneWidget);
+    expect(find.text('午餐'), findsOneWidget);
+    await tester.tap(current);
+    await settle();
+    expect(find.text('午餐'), findsNothing);
+    expect(find.text('晚餐'), findsOneWidget);
+    await tester.tap(older);
+    await settle();
+    expect(find.text('晚餐'), findsNothing);
+    await tester.tap(current);
+    await settle();
+    expect(find.text('午餐'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('午餐')).style!.fontWeight,
+      FontWeight.w500,
+    );
+  });
+
   testWidgets('左滑修改和删除，明细、账户与财报同步', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(382, 840);
@@ -96,6 +157,18 @@ void main() {
     expect(find.text('28.50'), findsWidgets);
     await tap('成员');
     expect(find.text('小林'), findsOneWidget);
+    await tap('小林');
+    expect(find.text('¥ 28.50'), findsOneWidget);
+    expect(find.text('午餐'), findsOneWidget);
+    await swipe();
+    await tap('编辑');
+    await tester.enterText(input, '33.80');
+    await tap('保存修改');
+    expect(find.text('¥ 33.80'), findsOneWidget);
+    expect(find.text('−33.80'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await settle();
+    expect(find.text('33.80'), findsOneWidget);
     await tap('明细');
     await swipe();
     await tap('删除');

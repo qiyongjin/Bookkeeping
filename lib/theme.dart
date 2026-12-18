@@ -20,6 +20,7 @@ abstract final class LedgerColors {
   static const line = Color(0xFFE6EAF3);
   static const action = Color(0xFF205ABE);
   static const edit = Color(0xFFFF9149);
+  static const delete = Color(0xFFF22251);
   static const danger = Color(0xFFBA3150);
 }
 

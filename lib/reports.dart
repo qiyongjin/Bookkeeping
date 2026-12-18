@@ -21,12 +21,7 @@ class ReportData {
       if (r['flow'] != '收支') continue;
       final side = r['income'] as int, amount = r['amount'] as int;
       totals[side] += amount;
-      final name = switch (dimension) {
-        0 => r['parent'] as String,
-        1 => [r['parent'], if (r['child'] != '') r['child']].join(' / '),
-        2 => '${r['bucket']} / ${r['accountName']}',
-        _ => r[dimensions.keys.elementAt(dimension - 3)] as String? ?? '未填写',
-      };
+      final name = groupName(r);
       parts[side].update(name, (n) => n + amount, ifAbsent: () => amount);
       icons[(side, name)] = switch (dimension) {
         0 => categoryKey({'parent': name, 'icon': r['parentIcon']}),
@@ -35,6 +30,19 @@ class ReportData {
       };
     }
   }
+  String groupName(RowData r) => switch (dimension) {
+    0 => r['parent'] as String,
+    1 => [r['parent'], if (r['child'] != '') r['child']].join(' / '),
+    2 => '${r['bucket']} / ${r['accountName']}',
+    _ => r[dimensions.keys.elementAt(dimension - 3)] as String? ?? '未填写',
+  };
+
+  List<RowData> matching(int side, String name) => rows
+      .where(
+        (r) => r['flow'] == '收支' && r['income'] == side && groupName(r) == name,
+      )
+      .toList();
+
   List<MapEntry<String, int>> ranking(int side) =>
       parts[side].entries.toList()..sort((a, b) => b.value.compareTo(a.value));
   String csv(int year) {
@@ -58,9 +66,11 @@ class Reports extends StatefulWidget {
     required this.db,
     required this.year,
     required this.revision,
+    required this.buildDays,
   });
   final Database db;
   final int year, revision;
+  final Widget Function(List<RowData>, VoidCallback) buildDays;
   @override
   State<Reports> createState() => _ReportsState();
 }
@@ -131,6 +141,100 @@ class _ReportsState extends State<Reports> {
   }
 
   String total(int n) => hidden ? '••••' : money(n);
+
+  void showGroup(ReportData data, int side, String name) {
+    if (hidden) return message(context, '请先显示金额');
+    Future<ReportData>? update;
+    Widget body(BuildContext ctx, StateSetter rebuild) {
+      void reload() {
+        if (!ctx.mounted) return;
+        rebuild(() {
+          update = load().then((rows) => ReportData(rows, data.dimension));
+        });
+      }
+
+      return FutureBuilder<ReportData>(
+        future: update,
+        initialData: data,
+        builder: (_, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: TextButton(
+                onPressed: reload,
+                child: const Text('加载失败，点击重试'),
+              ),
+            );
+          }
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return groupDetails(snapshot.requireData, side, name, reload);
+        },
+      );
+    }
+
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: label(name, size: 18, lines: 1),
+            centerTitle: true,
+          ),
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: StatefulBuilder(builder: body),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget groupDetails(
+    ReportData report,
+    int side,
+    String name,
+    VoidCallback reload,
+  ) {
+    final rows = report.matching(side, name);
+    final amount = report.parts[side][name] ?? 0;
+    return Column(
+      children: [
+        panel(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: label(
+                      '$year 年  ·  ${side == 1 ? '收入' : '支出'}',
+                      size: 14,
+                    ),
+                  ),
+                  label('${rows.length} 笔', size: 14),
+                ],
+              ),
+              gap(10),
+              FittedBox(
+                child: label('¥ ${money(amount)}', size: 31, bold: true),
+              ),
+            ],
+          ),
+          gradient: true,
+          padding: 18,
+        ),
+        Expanded(
+          child: rows.isEmpty
+              ? Center(child: label('暂无记录', color: muted))
+              : widget.buildDays(rows, reload),
+        ),
+      ],
+    );
+  }
+
   Widget breakdown(ReportData data, int side) {
     final title = dimension == 0
         ? (side == 1 ? '收入来源' : '支出分布')
@@ -144,54 +248,57 @@ class _ReportsState extends State<Reports> {
           gap(10),
           if (list.isEmpty) label('暂无记录', color: muted, size: 13),
           for (final (i, item) in list.indexed)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Row(
-                children: [
-                  if (dimension < 2)
-                    categoryBadge(data.icons[(side, item.key)]!, size: 32)
-                  else
-                    badge(data.icons[(side, item.key)]!, size: 32),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: label(item.key, size: 13, lines: 2),
-                            ),
-                            label(
-                              '${(item.value / data.totals[side] * 100).toStringAsFixed(2)}%',
-                              color: muted,
-                              size: 11,
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              fit: FlexFit.loose,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: label(
-                                  total(item.value),
-                                  bold: true,
-                                  size: 14,
+            tap(
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: Row(
+                  children: [
+                    if (dimension < 2)
+                      categoryBadge(data.icons[(side, item.key)]!, size: 32)
+                    else
+                      badge(data.icons[(side, item.key)]!, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: label(item.key, size: 13, lines: 2),
+                              ),
+                              label(
+                                '${(item.value / data.totals[side] * 100).toStringAsFixed(2)}%',
+                                color: muted,
+                                size: 11,
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                fit: FlexFit.loose,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: label(
+                                    total(item.value),
+                                    bold: true,
+                                    size: 14,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        gap(5),
-                        LinearProgressIndicator(
-                          value: item.value / data.totals[side],
-                          color: [blue, lilac, pink][i % 3],
-                          backgroundColor: bg,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ],
+                            ],
+                          ),
+                          gap(5),
+                          LinearProgressIndicator(
+                            value: item.value / data.totals[side],
+                            color: [blue, lilac, pink][i % 3],
+                            backgroundColor: bg,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              () => showGroup(data, side, item.key),
             ),
         ],
       ),

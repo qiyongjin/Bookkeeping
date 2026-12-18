@@ -181,7 +181,6 @@ Widget sectionTabs(
                       label(
                         title,
                         size: 14,
-                        bold: i == index,
                         color: i == index ? action : muted,
                       ),
                       Positioned(
@@ -220,7 +219,7 @@ Widget choice(String text, bool active, VoidCallback onTap) => Semantics(
         borderRadius: BorderRadius.circular(13),
         border: active ? Border.all(color: blue, width: 1.5) : null,
       ),
-      child: label(text, size: 14, color: active ? action : ink, bold: active),
+      child: label(text, size: 14, color: active ? action : ink),
     ),
     onTap,
   ),
@@ -247,11 +246,7 @@ Widget segment(List<String> titles, int index, ValueChanged<int> select) =>
                       color: i == index ? paper : null,
                       borderRadius: BorderRadius.circular(13),
                     ),
-                    child: label(
-                      t,
-                      bold: i == index,
-                      color: i == index ? action : muted,
-                    ),
+                    child: label(t, color: i == index ? action : muted),
                   ),
                   () => select(i),
                 ),
@@ -501,12 +496,7 @@ class _SwipeRowState extends State<SwipeRow>
     }
   }
 
-  Widget actionButton(
-    String title,
-    Color color,
-    VoidCallback run, {
-    Color textColor = paper,
-  }) => SizedBox(
+  Widget actionButton(String title, Color color, VoidCallback run) => SizedBox(
     width: width / 2,
     child: Material(
       color: color,
@@ -515,7 +505,7 @@ class _SwipeRowState extends State<SwipeRow>
           close();
           run();
         },
-        child: Center(child: label(title, color: textColor, bold: true)),
+        child: Center(child: label(title, color: paper, bold: true)),
       ),
     ),
   );
@@ -562,7 +552,7 @@ class _SwipeRowState extends State<SwipeRow>
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              label(widget.title, bold: true, lines: 1),
+                              label(widget.title, lines: 1),
                               gap(2),
                               label(
                                 widget.subtitle,
@@ -583,7 +573,6 @@ class _SwipeRowState extends State<SwipeRow>
                               child: label(
                                 widget.amount,
                                 color: widget.amountColor,
-                                bold: true,
                                 size: 16,
                               ),
                             ),
@@ -602,13 +591,8 @@ class _SwipeRowState extends State<SwipeRow>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    actionButton(
-                      '编辑',
-                      LedgerColors.edit,
-                      widget.edit,
-                      textColor: ink,
-                    ),
-                    actionButton('删除', LedgerColors.danger, widget.remove),
+                    actionButton('编辑', LedgerColors.edit, widget.edit),
+                    actionButton('删除', LedgerColors.delete, widget.remove),
                   ],
                 ),
               ),

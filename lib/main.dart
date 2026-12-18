@@ -42,7 +42,10 @@ class _HomeState extends State<Home> {
   Database? db;
   int tab = 0;
   DateTime month = DateTime.now();
-  List<RowData> entries = [], accounts = [], templates = [], categories = [];
+  List<RowData> accounts = [], templates = [], categories = [];
+  String get selected => date(month).substring(0, 7);
+  Map<String, RowData> months = {};
+  late final Map<String, List<RowData>?> expanded = {selected: null};
   List<String> groups = [];
   Timer? timer;
   late final AppLifecycleListener listener;
@@ -69,16 +72,14 @@ class _HomeState extends State<Home> {
     try {
       final store = db ??= widget.database ?? await openLedger();
       await postDue(store, DateTime.now());
+      final openMonths = expanded.keys.toList();
       final data = await Future.wait([
         balances(store),
         store.query('groups_', orderBy: 'rowid'),
         store.query('categories', orderBy: 'rowid'),
         store.query('templates', orderBy: 'due IS NULL, due, id DESC'),
-        transactions(
-          store,
-          DateTime(month.year, month.month),
-          DateTime(month.year, month.month + 1),
-        ),
+        monthlyTotals(store),
+        for (final key in openMonths) monthEntries(store, key),
       ]);
       if (!mounted || id != request) return;
       setState(() {
@@ -86,7 +87,13 @@ class _HomeState extends State<Home> {
         groups = data[1].map((e) => e['name'] as String).toList();
         categories = data[2];
         templates = data[3];
-        entries = data[4];
+        months = {for (final row in data[4]) row['ym'] as String: row};
+        for (final (i, key) in openMonths.indexed) {
+          if (expanded.containsKey(key)) expanded[key] = data[5 + i];
+        }
+        expanded.removeWhere(
+          (key, _) => key != selected && !months.containsKey(key),
+        );
         error = null;
       });
       final next = templates.isEmpty ? null : parseDate(templates.first['due']);
@@ -103,17 +110,18 @@ class _HomeState extends State<Home> {
     }
   }
 
-  Future<void> open(Widget screen) async {
+  Future<void> open(Widget screen, {VoidCallback? onChanged}) async {
     final ok = await Navigator.push<bool>(
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
     if (!mounted) return;
-    if (screen is EntryPage && ok == true) {
+    if (screen is EntryPage && ok == true && onChanged == null) {
       tab = 0;
-      month = screen.draft.at;
+      selectMonth(screen.draft.at);
     }
     await refresh();
+    if (ok == true && mounted) onChanged?.call();
   }
 
   void entry([RowData? template]) =>
@@ -164,7 +172,7 @@ class _HomeState extends State<Home> {
       }
       await restoreBook(db!, book);
       if (!mounted) return;
-      month = DateTime.now();
+      selectMonth(DateTime.now(), reset: true);
       await refresh();
       if (mounted) message(context, '已导入');
     } catch (_) {
@@ -186,7 +194,7 @@ class _HomeState extends State<Home> {
       helpText: '选择月份内任一天',
     );
     if (result != null && mounted) {
-      month = result;
+      selectMonth(result, reset: true);
       await refresh();
     }
   }
@@ -242,7 +250,19 @@ class _HomeState extends State<Home> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
           child: switch (tab) {
-            1 => Reports(db: db!, year: month.year, revision: request),
+            1 => Reports(
+              db: db!,
+              year: month.year,
+              revision: request,
+              buildDays: (rows, reload) {
+                final items = <Widget Function()>[];
+                addDays(items, rows, onChanged: reload);
+                return ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (_, i) => items[i](),
+                );
+              },
+            ),
             3 => Templates(rows: templates, edit: editTemplate, record: entry),
             4 => Accounts(
               db: db!,
@@ -264,7 +284,7 @@ class _HomeState extends State<Home> {
             height: 74,
             child: Row(
               children: [
-                for (final (i, name) in ['明细', '财报', '记一笔', '模板', '账户'].indexed)
+                for (final (i, name) in ['明细', '财报', '记一笔', '模板', '我的'].indexed)
                   Expanded(
                     child: Semantics(
                       label: i == 2 ? name : null,
@@ -337,66 +357,165 @@ class _HomeState extends State<Home> {
     );
   }
 
+  void selectMonth(DateTime value, {bool reset = false}) {
+    final previous = selected;
+    month = value;
+    if (reset || previous != selected) expanded.clear();
+    expanded.putIfAbsent(selected, () => null);
+  }
+
+  Future<List<RowData>> monthEntries(Database store, String key) {
+    final from = DateTime.parse('$key-01');
+    return transactions(store, from, DateTime(from.year, from.month + 1));
+  }
+
+  Future<void> toggleMonth(String key) async {
+    if (expanded.containsKey(key)) {
+      setState(() => expanded.remove(key));
+      return;
+    }
+    final id = request;
+    setState(() => expanded[key] = null);
+    try {
+      final rows = await monthEntries(db!, key);
+      if (mounted && id == request && expanded.containsKey(key)) {
+        setState(() => expanded[key] = rows);
+      }
+    } catch (_) {
+      if (!mounted || id != request || !expanded.containsKey(key)) return;
+      setState(() => expanded.remove(key));
+      message(context, '账单读取失败，请重试');
+    }
+  }
+
+  Widget monthCard(String key) {
+    final row = months[key];
+    final income = row?['income'] as int? ?? 0;
+    final expense = row?['expense'] as int? ?? 0;
+    final net = '¥ ${money(income - expense)}';
+    final count = '${row?['total'] ?? 0} 笔';
+    final title = '${key.substring(0, 4)} 年 ${int.parse(key.substring(5))} 月';
+    final show = expanded.containsKey(key);
+    return Semantics(
+      key: ValueKey('month-$key'),
+      expanded: show,
+      child: panel(
+        tap(
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: show ? 20 : 12,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          label(show ? '$title结余' : title, size: 14),
+                          if (!show) label(count, size: 12, color: muted),
+                        ],
+                      ),
+                    ),
+                    if (show)
+                      label(count, size: 14)
+                    else
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: label(net, size: 16),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(width: 8),
+                    AnimatedRotation(
+                      turns: show ? .5 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: const Icon(
+                        Icons.expand_more,
+                        size: 20,
+                        color: ink,
+                      ),
+                    ),
+                  ],
+                ),
+                if (show) ...[
+                  gap(10),
+                  FittedBox(child: label(net, size: 33, bold: true)),
+                  gap(22),
+                  Row(
+                    children: [
+                      for (final (name, amount) in [
+                        ('收入', income),
+                        ('支出', expense),
+                      ])
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              label(name, size: 13),
+                              gap(3),
+                              FittedBox(child: label(money(amount), size: 17)),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          () => toggleMonth(key),
+        ),
+        gradient: show,
+      ),
+    );
+  }
+
   Widget history() {
+    final items = <Widget Function()>[];
+    for (final key in {selected, ...months.keys}) {
+      items.add(() => monthCard(key));
+      if (expanded.containsKey(key)) {
+        final rows = expanded[key];
+        if (rows == null) {
+          items.add(() => const LinearProgressIndicator());
+        } else if (rows.isEmpty) {
+          items.add(
+            () => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: label('本月暂无账单，点 ＋ 记一笔', color: muted)),
+            ),
+          );
+        } else {
+          addDays(items, rows);
+        }
+      }
+      items.add(() => gap(12));
+    }
+    return ListView.builder(
+      key: ValueKey(selected),
+      itemCount: items.length,
+      itemBuilder: (_, i) => items[i](),
+    );
+  }
+
+  // 同一天也可能有数百笔，只构建屏幕附近的滑动行。
+  void addDays(
+    List<Widget Function()> items,
+    List<RowData> entries, {
+    VoidCallback? onChanged,
+  }) {
     final daily = <String, List<RowData>>{};
-    final totals = [0, 0];
     for (final r in entries) {
-      if (r['flow'] == '收支') totals[r['income'] as int] += r['amount'] as int;
       (daily[(r['at'] as String).substring(0, 10)] ??= []).add(r);
     }
     final now = DateTime.now();
-    // 同一天也可能有数百笔，只构建屏幕附近的滑动行。
-    final items = <Widget Function()>[
-      () => Column(
-        children: [
-          panel(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                label('本月结余', size: 14),
-                gap(10),
-                FittedBox(
-                  child: label(
-                    '¥ ${money(totals[1] - totals[0])}',
-                    size: 33,
-                    bold: true,
-                  ),
-                ),
-                gap(22),
-                Row(
-                  children: [
-                    for (final j in [1, 0])
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            label(['支出', '收入'][j], size: 13),
-                            gap(3),
-                            FittedBox(
-                              child: label(
-                                money(totals[j]),
-                                bold: true,
-                                size: 17,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            gradient: true,
-            padding: 20,
-          ),
-          if (entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 80),
-              child: label('本月暂无账单，点 ＋ 记一笔', color: muted),
-            ),
-        ],
-      ),
-    ];
     for (final MapEntry(key: day, value: rows) in daily.entries) {
       final prefix = day == date(now)
           ? '今天  '
@@ -426,16 +545,12 @@ class _HomeState extends State<Home> {
                   ? const Radius.circular(21)
                   : Radius.zero,
             ),
-            child: transaction(r),
+            child: transaction(r, onChanged),
           ),
         );
       }
       items.add(() => gap(6));
     }
-    return ListView.builder(
-      itemCount: items.length,
-      itemBuilder: (_, i) => items[i](),
-    );
   }
 
   Future<String?> receipt(RowData row) async {
@@ -448,7 +563,7 @@ class _HomeState extends State<Home> {
     return photos.firstOrNull?['photo'] as String?;
   }
 
-  Future<void> editEntry(RowData row) async {
+  Future<void> editEntry(RowData row, VoidCallback? onChanged) async {
     try {
       final photo = await receipt(row);
       if (!mounted) return;
@@ -458,13 +573,18 @@ class _HomeState extends State<Home> {
           draft: Draft.edit(accounts, categories, row),
           photo: photo,
         ),
+        onChanged: onChanged,
       );
     } catch (_) {
       if (mounted) message(context, '读取账单失败');
     }
   }
 
-  Future<void> removeEntry(RowData row, String amount) async {
+  Future<void> removeEntry(
+    RowData row,
+    String amount,
+    VoidCallback? onChanged,
+  ) async {
     final name = row['child'] == '' ? row['parent'] : row['child'];
     if (!await confirm(context, '删除$name $amount？账户余额和财报将同步更新。') || !mounted) {
       return;
@@ -472,13 +592,14 @@ class _HomeState extends State<Home> {
     try {
       await db!.delete('entries', where: 'id=?', whereArgs: [row['id']]);
       await refresh();
+      onChanged?.call();
       if (mounted) message(context, '已删除');
     } catch (_) {
       if (mounted) message(context, '删除失败');
     }
   }
 
-  Widget transaction(RowData r) {
+  Widget transaction(RowData r, VoidCallback? onChanged) {
     final description =
         '${r['parent']} · ${r['accountName']}${r['targetName'] == null ? '' : ' → ${r['targetName']}'}  ${clock(parseDate(r['at'])!)}';
     final amount =
@@ -494,8 +615,8 @@ class _HomeState extends State<Home> {
       subtitle: description,
       amount: amount,
       amountColor: r['income'] == 1 ? action : ink,
-      edit: () => editEntry(r),
-      remove: () => removeEntry(r, amount),
+      edit: () => editEntry(r, onChanged),
+      remove: () => removeEntry(r, amount, onChanged),
       onTap: () async {
         final photo = await receipt(r);
         if (!mounted) return;
@@ -532,7 +653,7 @@ class _HomeState extends State<Home> {
             ],
           ),
         );
-        if (remove == true && mounted) await removeEntry(r, amount);
+        if (remove == true && mounted) await removeEntry(r, amount, onChanged);
       },
     );
   }

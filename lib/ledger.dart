@@ -152,6 +152,14 @@ Future<List<RowData>> balances(DatabaseExecutor db) => db.rawQuery("""
   ) p ON a.id=p.account GROUP BY a.id ORDER BY a.id
 """);
 
+Future<List<RowData>> monthlyTotals(DatabaseExecutor db) => db.rawQuery("""
+ SELECT substr(e.at,1,7) AS ym, count(*) AS total,
+   sum(CASE WHEN e.income=1 AND coalesce(i.flow,'收支')='收支' THEN e.amount ELSE 0 END) AS income,
+   sum(CASE WHEN e.income=0 AND coalesce(i.flow,'收支')='收支' THEN e.amount ELSE 0 END) AS expense
+ FROM entries e LEFT JOIN entry_info i ON i.entry=e.id
+ GROUP BY ym ORDER BY ym DESC
+""");
+
 Future<List<RowData>> transactions(
   Database db,
   DateTime from,

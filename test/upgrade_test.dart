@@ -82,6 +82,11 @@ void main() {
       final report = ReportData(rows, i);
       expect(report.totals, [2500, 12500]);
       expect(report.parts[1][key], 12500);
+      expect(report.matching(1, key).single['amount'], 12500);
+      expect(
+        report.matching(0, report.parts[0].keys.single).single['amount'],
+        2500,
+      );
       expect(report.csv(2026), contains('125.00'));
     }
     expect(ReportData(rows, 0).icons[(0, '餐饮')], 'fork-knife');
