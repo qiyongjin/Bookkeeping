@@ -457,3 +457,155 @@ mixin Saving<T extends StatefulWidget> on State<T> {
 String two(int n) => n.toString().padLeft(2, '0');
 String date(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
 String clock(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
+
+class SwipeRow extends StatefulWidget {
+  const SwipeRow({
+    required super.key,
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    required this.amount,
+    this.amountColor = ink,
+    this.onTap,
+    required this.edit,
+    required this.remove,
+  });
+  final Widget leading;
+  final String title, subtitle, amount;
+  final Color amountColor;
+  final VoidCallback? onTap;
+  final VoidCallback edit, remove;
+  @override
+  State<SwipeRow> createState() => _SwipeRowState();
+}
+
+class _SwipeRowState extends State<SwipeRow>
+    with SingleTickerProviderStateMixin {
+  static const width = 128.0;
+  late final slide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+  @override
+  void dispose() {
+    slide.dispose();
+    super.dispose();
+  }
+
+  void close() => slide.reverse();
+  void finish(double speed) {
+    if (speed < -300 || (speed <= 300 && slide.value >= .5)) {
+      slide.forward();
+    } else {
+      close();
+    }
+  }
+
+  Widget actionButton(String title, Color color, VoidCallback run) => SizedBox(
+    width: width / 2,
+    child: Material(
+      color: color,
+      child: InkWell(
+        onTap: () {
+          close();
+          run();
+        },
+        child: Center(child: label(title, color: paper, bold: true)),
+      ),
+    ),
+  );
+  @override
+  Widget build(BuildContext context) {
+    return TapRegion(
+      onTapOutside: (_) => close(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (d) => slide.value -= d.delta.dx / width,
+        onHorizontalDragCancel: close,
+        onHorizontalDragEnd: (d) => finish(d.primaryVelocity ?? 0),
+        child: SizedBox(
+          height: 72,
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (slide.isDismissed) {
+                      widget.onTap?.call();
+                    } else {
+                      close();
+                    }
+                  },
+                  excludeFromSemantics: widget.onTap == null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        SizeTransition(
+                          axis: Axis.horizontal,
+                          alignment: Alignment.centerLeft,
+                          sizeFactor: ReverseAnimation(slide),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 12),
+                            child: widget.leading,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 3,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              label(widget.title, bold: true, lines: 1),
+                              gap(2),
+                              label(
+                                widget.subtitle,
+                                size: 12,
+                                color: muted,
+                                lines: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          flex: 2,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: label(
+                                widget.amount,
+                                color: widget.amountColor,
+                                bold: true,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              SizeTransition(
+                axis: Axis.horizontal,
+                alignment: Alignment.centerLeft,
+                sizeFactor: slide,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    actionButton('编辑', action, widget.edit),
+                    actionButton('删除', LedgerColors.danger, widget.remove),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

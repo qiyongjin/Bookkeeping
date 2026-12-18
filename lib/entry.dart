@@ -18,7 +18,16 @@ class Draft {
   DateTime at = DateTime.now();
   late int account;
   String parent = '', child = '', amount = '', note = '';
-  Draft(this.accounts, this.categories, [RowData? row]) {
+  final RowData? original;
+  Draft(List<RowData> accounts, List<RowData> categories, [RowData? template])
+    : this._(accounts, categories, template, null);
+  Draft.edit(List<RowData> accounts, List<RowData> categories, RowData entry)
+    : this._(accounts, categories, entry, entry);
+  Draft._(this.accounts, this.categories, RowData? row, this.original) {
+    if (original != null) {
+      at = parseDate(original!['at'])!;
+      income = original!['flow'] == '收支' ? original!['income'] as int : 0;
+    }
     account = (row?['account'] ?? accounts.first['id']) as int;
     if (row != null) {
       parent = row['parent'] as String;
@@ -31,18 +40,27 @@ class Draft {
   List<RowData> get roots => categories
       .where((r) => r['income'] == income && r['child'] == '')
       .toList();
-  RowData? get selected => categories
-      .where(
-        (r) =>
-            r['income'] == income &&
-            r['parent'] == parent &&
-            r['child'] == child,
-      )
-      .firstOrNull;
+  // 历史分类即使已删除，编辑其他字段也要保留原分类和图标。
+  bool get originalCategory =>
+      original?['flow'] == '收支' &&
+      original?['income'] == income &&
+      original?['parent'] == parent &&
+      original?['child'] == child;
+  RowData? get selected => originalCategory
+      ? original
+      : categories
+            .where(
+              (r) =>
+                  r['income'] == income &&
+                  r['parent'] == parent &&
+                  r['child'] == child,
+            )
+            .firstOrNull;
   void reset() {
     if (!accounts.any((a) => a['id'] == account)) {
       account = accounts.first['id'] as int;
     }
+    if (originalCategory) return;
     if (!roots.any((r) => r['parent'] == parent)) {
       parent = roots.firstOrNull?['parent'] as String? ?? '';
     }
@@ -107,7 +125,13 @@ class Draft {
 }
 
 class EntryPage extends StatefulWidget {
-  const EntryPage({super.key, required this.db, required this.draft});
+  const EntryPage({
+    super.key,
+    required this.db,
+    required this.draft,
+    this.photo,
+  });
+  final String? photo;
   final Database db;
   final Draft draft;
   @override
@@ -117,11 +141,12 @@ class EntryPage extends StatefulWidget {
 class _EntryPageState extends State<EntryPage> with Saving {
   Draft get d => widget.draft;
   Future<void> pickDate() async {
+    final now = DateTime.now();
     final day = await showDatePicker(
       context: context,
       initialDate: d.at,
       firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
+      lastDate: d.at.isAfter(now) ? d.at : now,
     );
     if (day != null && mounted) {
       setState(
@@ -131,13 +156,43 @@ class _EntryPageState extends State<EntryPage> with Saving {
           day.day,
           d.at.hour,
           d.at.minute,
+          d.at.second,
+          d.at.millisecond,
+          d.at.microsecond,
         ),
       );
     }
   }
 
   static const kinds = ['模板', '支出', '收入', '转账', '余额', '借贷', '代付', '报销'];
+  static const loans = ['借入', '借出', '还款', '收款'];
   String kind = '支出', loan = '借入';
+  bool get editing => d.original != null;
+  bool get adjusting => editing && kind == '余额';
+  bool increase = true;
+  @override
+  void initState() {
+    super.initState();
+    final row = d.original;
+    if (row == null) return;
+    final flow = row['flow'] as String;
+    if (loans.contains(flow)) {
+      kind = '借贷';
+      loan = flow;
+    } else if (flow == '收支') {
+      kind = d.income == 1 ? '收入' : '支出';
+    } else {
+      kind = flow;
+    }
+    if (flow == '余额') increase = row['income'] == 1;
+    target = row['target'] as int?;
+    photo = widget.photo;
+    for (final k in dimensions.keys) {
+      final name = row[k] as String?;
+      if (name != null) tags[k] = name;
+    }
+  }
+
   final tags = <String, String>{};
   int? target;
   String? photo;
@@ -178,7 +233,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
       if (kind != '转账') target = null;
       d.income = kind == '收入' ? 1 : 0;
       d.reset();
-      if (kind == '余额') d.at = DateTime.now();
+      if (kind == '余额' && !editing) d.at = DateTime.now();
     });
   }
 
@@ -334,7 +389,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
 
   void submit(bool again) {
     final value = cents(amount.text);
-    if (value == null || value == 0 && kind != '余额') {
+    if (value == null || value == 0 && (kind != '余额' || editing)) {
       message(
         context,
         amount.text.trim().isEmpty
@@ -354,21 +409,27 @@ class _EntryPageState extends State<EntryPage> with Saving {
         : kind;
     final incoming = ordinary
         ? d.income == 1
+        : adjusting
+        ? increase
         : ['借入', '收款', '报销'].contains(flow);
-    final time = DateTime.now();
-    d.at = kind == '余额'
-        ? time
-        : DateTime(
-            d.at.year,
-            d.at.month,
-            d.at.day,
-            time.hour,
-            time.minute,
-            time.second,
-            time.millisecond,
-            time.microsecond,
-          );
+    if (!editing) {
+      final time = DateTime.now();
+      d.at = kind == '余额'
+          ? time
+          : DateTime(
+              d.at.year,
+              d.at.month,
+              d.at.day,
+              time.hour,
+              time.minute,
+              time.second,
+              time.millisecond,
+              time.microsecond,
+            );
+    }
     final fields = <String, Object?>{
+      if (editing && d.original?['at'] != d.at.toIso8601String())
+        'source': null,
       'amount': value,
       'account': d.account,
       'at': d.at.toIso8601String(),
@@ -382,12 +443,13 @@ class _EntryPageState extends State<EntryPage> with Saving {
       () => recordEntry(
         widget.db,
         fields,
+        entryId: d.original?['id'] as int?,
         flow: flow,
         target: kind == '转账' ? target : null,
         tags: Map.of(tags),
         photo: photo,
       ),
-      success: '已保存$kind',
+      success: editing ? '已修改' : '已保存$kind',
       again: again
           ? () {
               amount.clear();
@@ -459,7 +521,11 @@ class _EntryPageState extends State<EntryPage> with Saving {
   @override
   Widget build(BuildContext context) {
     final dest = d.accounts.where((a) => a['id'] == target).firstOrNull;
-    final title = kind == '余额' ? '实际余额' : '$kind金额';
+    final title = adjusting
+        ? '调整金额'
+        : kind == '余额'
+        ? '实际余额'
+        : '$kind金额';
     return page(
       context,
       '记一笔',
@@ -509,6 +575,8 @@ class _EntryPageState extends State<EntryPage> with Saving {
                         ? const Icon(Icons.photo_camera_outlined, color: action)
                         : Image.memory(
                             base64Decode(photo!),
+                            errorBuilder: (_, _, _) =>
+                                const Icon(Icons.broken_image_outlined),
                             width: 38,
                             height: 38,
                             fit: BoxFit.cover,
@@ -522,11 +590,19 @@ class _EntryPageState extends State<EntryPage> with Saving {
           color: kind == '支出' ? blush : paper,
         ),
         gap(),
+        if (adjusting) ...[
+          segment(
+            ['调增', '调减'],
+            increase ? 0 : 1,
+            (i) => setState(() => increase = i == 0),
+          ),
+          gap(),
+        ],
         if (kind == '借贷') ...[
           segment(
-            ['借入', '借出', '还款', '收款'],
-            ['借入', '借出', '还款', '收款'].indexOf(loan),
-            (i) => setState(() => loan = ['借入', '借出', '还款', '收款'][i]),
+            loans,
+            loans.indexOf(loan),
+            (i) => setState(() => loan = loans[i]),
           ),
           gap(),
         ],
@@ -559,7 +635,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
                 const Divider(height: 1, indent: 16, endIndent: 16),
               ] else
                 detail(Icons.credit_card, '账户', d.accountName, account),
-              if (kind != '余额')
+              if (kind != '余额' || editing)
                 detail(
                   Icons.calendar_today_outlined,
                   '日期',
@@ -626,7 +702,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
         if (!ordinary) ...[
           gap(),
           label(
-            kind == '余额' ? '按差额调整当前余额，不计入收支。' : '仅记录资金变动，不计入收支。',
+            kind == '余额' && !editing ? '按差额调整当前余额，不计入收支。' : '仅记录资金变动，不计入收支。',
             size: 13,
             color: muted,
           ),
@@ -636,29 +712,31 @@ class _EntryPageState extends State<EntryPage> with Saving {
         onPressed: () => category(manage: true),
         child: const Text('分类管理'),
       ),
-      save: Row(
-        children: [
-          for (final s in ['再记一笔', if (kind == '支出') '存为模板']) ...[
-            TextButton(
-              style: TextButton.styleFrom(
-                backgroundColor: paper,
-                minimumSize: const Size(0, 52),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              onPressed: saving
-                  ? null
-                  : s == '再记一笔'
-                  ? () => submit(true)
-                  : template,
-              child: Text(s, style: const TextStyle(fontSize: 13)),
+      save: editing
+          ? button('保存修改', saving ? null : () => submit(false))
+          : Row(
+              children: [
+                for (final s in ['再记一笔', if (kind == '支出') '存为模板']) ...[
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: paper,
+                      minimumSize: const Size(0, 52),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: saving
+                        ? null
+                        : s == '再记一笔'
+                        ? () => submit(true)
+                        : template,
+                    child: Text(s, style: const TextStyle(fontSize: 13)),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: button('保存$kind', saving ? null : () => submit(false)),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: button('保存$kind', saving ? null : () => submit(false)),
-          ),
-        ],
-      ),
     );
   }
 }

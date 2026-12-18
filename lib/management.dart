@@ -3,7 +3,6 @@ import 'package:sqflite/sqflite.dart';
 
 import 'ui.dart';
 import 'ledger.dart';
-import 'theme.dart';
 
 class Categories extends StatefulWidget {
   const Categories({
@@ -402,9 +401,14 @@ class Accounts extends StatelessWidget {
               if (rows.isEmpty)
                 TextButton(onPressed: () => add(g), child: const Text('添加子账户')),
               for (final a in rows)
-                _SwipeAccount(
+                SwipeRow(
                   key: ValueKey(a['id']),
-                  row: a,
+                  leading: badge(
+                    a['kind'] == '现金账户' ? 'shoppingbag' : 'creditcard',
+                  ),
+                  title: a['name'] as String,
+                  subtitle: a['kind'] as String,
+                  amount: money(a['balance'] as int),
                   edit: () => edit(c, a),
                   remove: () => remove(c, a),
                 ),
@@ -414,145 +418,6 @@ class Accounts extends StatelessWidget {
       ),
     ],
   );
-}
-
-class _SwipeAccount extends StatefulWidget {
-  const _SwipeAccount({
-    required super.key,
-    required this.row,
-    required this.edit,
-    required this.remove,
-  });
-  final RowData row;
-  final VoidCallback edit, remove;
-  @override
-  State<_SwipeAccount> createState() => _SwipeAccountState();
-}
-
-class _SwipeAccountState extends State<_SwipeAccount>
-    with SingleTickerProviderStateMixin {
-  static const width = 128.0;
-  late final slide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-  );
-  @override
-  void dispose() {
-    slide.dispose();
-    super.dispose();
-  }
-
-  void close() => slide.reverse();
-  void finish(double speed) {
-    if (speed < -300 || (speed <= 300 && slide.value >= .5)) {
-      slide.forward();
-    } else {
-      close();
-    }
-  }
-
-  Widget actionButton(String title, Color color, VoidCallback run) => SizedBox(
-    width: width / 2,
-    child: Material(
-      color: color,
-      child: InkWell(
-        onTap: () {
-          close();
-          run();
-        },
-        child: Center(child: label(title, color: paper, bold: true)),
-      ),
-    ),
-  );
-  @override
-  Widget build(BuildContext context) {
-    final a = widget.row;
-    return TapRegion(
-      onTapOutside: (_) => close(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: (d) => slide.value -= d.delta.dx / width,
-        onHorizontalDragCancel: close,
-        onHorizontalDragEnd: (d) => finish(d.primaryVelocity ?? 0),
-        child: SizedBox(
-          height: 72,
-          child: Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: close,
-                  excludeFromSemantics: true,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        SizeTransition(
-                          axis: Axis.horizontal,
-                          sizeFactor: ReverseAnimation(slide),
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 12),
-                            child: badge(
-                              a['kind'] == '现金账户'
-                                  ? 'shoppingbag'
-                                  : 'creditcard',
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              label(a['name'] as String, bold: true, lines: 1),
-                              gap(2),
-                              label(
-                                a['kind'] as String,
-                                size: 12,
-                                color: muted,
-                                lines: 1,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: label(
-                                money(a['balance'] as int),
-                                bold: true,
-                                size: 16,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              SizeTransition(
-                axis: Axis.horizontal,
-                alignment: Alignment.centerLeft,
-                sizeFactor: slide,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    actionButton('编辑', action, widget.edit),
-                    actionButton('删除', LedgerColors.danger, widget.remove),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class NewAccount extends StatefulWidget {

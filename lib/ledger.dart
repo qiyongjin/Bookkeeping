@@ -172,6 +172,7 @@ Future<List<RowData>> transactions(
 Future<void> recordEntry(
   Database db,
   RowData fields, {
+  int? entryId,
   String flow = '收支',
   int? target,
   Map<String, String> tags = const {},
@@ -182,7 +183,8 @@ Future<void> recordEntry(
     throw const FormatException('请选择不同的转入账户');
   }
   final row = {...fields};
-  if (flow == '余额') {
+  // 编辑余额记录时回填的是带方向的差额，新建时输入实际余额。
+  if (flow == '余额' && entryId == null) {
     final current =
         (await balances(tx))
                 .firstWhere((a) => a['id'] == row['account'])['balance']
@@ -193,7 +195,21 @@ Future<void> recordEntry(
     row['amount'] = delta.abs();
   }
   if (flow == '转账') row['income'] = 0;
-  final id = await tx.insert('entries', row);
+  final int id;
+  if (entryId == null) {
+    id = await tx.insert('entries', row);
+  } else {
+    id = entryId;
+    final saved = await tx.update(
+      'entries',
+      row,
+      where: 'id=?',
+      whereArgs: [id],
+    );
+    if (saved != 1) throw const FormatException('账单已不存在');
+    await tx.delete('entry_info', where: 'entry=?', whereArgs: [id]);
+    await tx.delete('receipts', where: 'entry=?', whereArgs: [id]);
+  }
   if (flow != '收支' || tags.isNotEmpty) {
     final extra = <String, Object?>{
       'entry': id,

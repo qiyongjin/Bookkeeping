@@ -353,120 +353,159 @@ class _HomeState extends State<Home> {
       (daily[(r['at'] as String).substring(0, 10)] ??= []).add(r);
     }
     final now = DateTime.now();
-    return ListView.builder(
-      itemCount: daily.length + 1,
-      itemBuilder: (ctx, i) {
-        if (i == 0) {
-          return Column(
-            children: [
-              panel(
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    // 同一天也可能有数百笔，只构建屏幕附近的滑动行。
+    final items = <Widget Function()>[
+      () => Column(
+        children: [
+          panel(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                label('本月结余', size: 14),
+                gap(10),
+                FittedBox(
+                  child: label(
+                    '¥ ${money(totals[1] - totals[0])}',
+                    size: 33,
+                    bold: true,
+                  ),
+                ),
+                gap(22),
+                Row(
                   children: [
-                    label('本月结余', size: 14),
-                    gap(10),
-                    FittedBox(
-                      child: label(
-                        '¥ ${money(totals[1] - totals[0])}',
-                        size: 33,
-                        bold: true,
-                      ),
-                    ),
-                    gap(22),
-                    Row(
-                      children: [
-                        for (final j in [1, 0])
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                label(['支出', '收入'][j], size: 13),
-                                gap(3),
-                                FittedBox(
-                                  child: label(
-                                    money(totals[j]),
-                                    bold: true,
-                                    size: 17,
-                                  ),
-                                ),
-                              ],
+                    for (final j in [1, 0])
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            label(['支出', '收入'][j], size: 13),
+                            gap(3),
+                            FittedBox(
+                              child: label(
+                                money(totals[j]),
+                                bold: true,
+                                size: 17,
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
-                gradient: true,
-                padding: 20,
-              ),
-              if (entries.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 80),
-                  child: label('本月暂无账单，点 ＋ 记一笔', color: muted),
-                ),
-            ],
-          );
-        }
-        final day = daily.keys.elementAt(i - 1);
-        final rows = daily[day]!;
-        final prefix = day == date(now)
-            ? '今天  '
-            : day == date(DateTime(now.year, now.month, now.day - 1))
-            ? '昨天  '
-            : '';
-        final sum = rows
-            .where((e) => e['flow'] == '收支')
-            .fold<int>(
-              0,
-              (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
-            );
-        return Column(
-          children: [
-            section(
-              prefix + day.substring(5).replaceFirst('-', '.'),
-              label('净额  ¥ ${money(sum)}', size: 13, color: action),
+              ],
             ),
-            panel(Column(children: [for (final r in rows) transaction(r)])),
-            gap(6),
-          ],
+            gradient: true,
+            padding: 20,
+          ),
+          if (entries.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 80),
+              child: label('本月暂无账单，点 ＋ 记一笔', color: muted),
+            ),
+        ],
+      ),
+    ];
+    for (final MapEntry(key: day, value: rows) in daily.entries) {
+      final prefix = day == date(now)
+          ? '今天  '
+          : day == date(DateTime(now.year, now.month, now.day - 1))
+          ? '昨天  '
+          : '';
+      final sum = rows
+          .where((e) => e['flow'] == '收支')
+          .fold<int>(
+            0,
+            (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
+          );
+      items.add(
+        () => section(
+          prefix + day.substring(5).replaceFirst('-', '.'),
+          label('净额  ¥ ${money(sum)}', size: 13, color: action),
+        ),
+      );
+      for (final (i, r) in rows.indexed) {
+        items.add(
+          () => Material(
+            color: paper,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.vertical(
+              top: i == 0 ? const Radius.circular(21) : Radius.zero,
+              bottom: i == rows.length - 1
+                  ? const Radius.circular(21)
+                  : Radius.zero,
+            ),
+            child: transaction(r),
+          ),
         );
-      },
+      }
+      items.add(() => gap(6));
+    }
+    return ListView.builder(
+      itemCount: items.length,
+      itemBuilder: (_, i) => items[i](),
     );
   }
 
+  Future<String?> receipt(RowData row) async {
+    if (row['receipt'] == null) return null;
+    final photos = await db!.query(
+      'receipts',
+      where: 'entry=?',
+      whereArgs: [row['id']],
+    );
+    return photos.firstOrNull?['photo'] as String?;
+  }
+
+  Future<void> editEntry(RowData row) async {
+    try {
+      final photo = await receipt(row);
+      if (!mounted) return;
+      await open(
+        EntryPage(
+          db: db!,
+          draft: Draft.edit(accounts, categories, row),
+          photo: photo,
+        ),
+      );
+    } catch (_) {
+      if (mounted) message(context, '读取账单失败');
+    }
+  }
+
+  Future<void> removeEntry(RowData row, String amount) async {
+    final name = row['child'] == '' ? row['parent'] : row['child'];
+    if (!await confirm(context, '删除$name $amount？账户余额和财报将同步更新。') || !mounted) {
+      return;
+    }
+    try {
+      await db!.delete('entries', where: 'id=?', whereArgs: [row['id']]);
+      await refresh();
+      if (mounted) message(context, '已删除');
+    } catch (_) {
+      if (mounted) message(context, '删除失败');
+    }
+  }
+
   Widget transaction(RowData r) {
-    final a = accounts.firstWhere((a) => a['id'] == r['account']);
     final description =
-        '${r['parent']} · ${a['name']}${r['targetName'] == null ? '' : ' → ${r['targetName']}'}  ${clock(parseDate(r['at'])!)}';
+        '${r['parent']} · ${r['accountName']}${r['targetName'] == null ? '' : ' → ${r['targetName']}'}  ${clock(parseDate(r['at'])!)}';
     final amount =
         '${r['target'] != null
             ? '↔ '
             : r['income'] == 1
             ? '+'
             : '−'}${money(r['amount'] as int)}';
-    return ListTile(
+    return SwipeRow(
+      key: ValueKey("entry-${r['id']}"),
       leading: categoryBadge(categoryKey(r)),
-      title: label(
-        (r['child'] == '' ? r['parent'] : r['child']) as String,
-        bold: true,
-        lines: 1,
-      ),
-      subtitle: label(description, size: 12, color: muted, lines: 1),
-      trailing: label(
-        amount,
-        size: 16,
-        bold: true,
-        color: r['income'] == 1 ? action : ink,
-      ),
+      title: (r['child'] == '' ? r['parent'] : r['child']) as String,
+      subtitle: description,
+      amount: amount,
+      amountColor: r['income'] == 1 ? action : ink,
+      edit: () => editEntry(r),
+      remove: () => removeEntry(r, amount),
       onTap: () async {
-        final photo = r['receipt'] == null
-            ? null
-            : (await db!.query(
-                    'receipts',
-                    where: 'entry=?',
-                    whereArgs: [r['id']],
-                  )).firstOrNull?['photo']
-                  as String?;
+        final photo = await receipt(r);
         if (!mounted) return;
         final remove = await showDialog<bool>(
           context: context,
@@ -501,17 +540,7 @@ class _HomeState extends State<Home> {
             ],
           ),
         );
-        if (remove != true ||
-            !mounted ||
-            !await confirm(context, '删除该账单并更新余额。')) {
-          return;
-        }
-        try {
-          await db!.delete('entries', where: 'id=?', whereArgs: [r['id']]);
-          await refresh();
-        } catch (e) {
-          if (mounted) message(context, '删除失败');
-        }
+        if (remove == true && mounted) await removeEntry(r, amount);
       },
     );
   }
