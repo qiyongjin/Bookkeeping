@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'reports.dart';
+import 'books.dart';
+import 'overview.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,7 +43,14 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with TickerProviderStateMixin {
   Database? db;
-  int tab = 0;
+  static const overview = 5, historyTab = 6, bookAccounts = 7, accountTab = 8;
+  int tab = 0, bookId = 0, accountOrigin = bookAccounts;
+  int? accountId;
+  late final BookShelf shelf;
+  bool switching = false;
+  List<RowData> daily = [], filtered = [];
+  RowData get book => shelf.books.firstWhere((r) => r['id'] == bookId);
+  RowData get account => accounts.firstWhere((r) => r['id'] == accountId);
   DateTime month = DateTime.now();
   List<RowData> accounts = [], templates = [], categories = [];
   String get selected => date(month).substring(0, 7);
@@ -57,32 +66,67 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     listener = AppLifecycleListener(onResume: refresh);
-    refresh();
+    initialize();
+  }
+
+  Future<void> initialize() async {
+    try {
+      final root = widget.database ?? await openLedger();
+      if (!mounted) return;
+      final catalog = BookShelf(root);
+      await catalog.init();
+      if (!mounted) return;
+      shelf = catalog;
+      db = root;
+      await refresh();
+    } catch (_) {
+      if (mounted) setState(() => error = '账本读取失败');
+    }
   }
 
   @override
   void dispose() {
     stopMovements();
+    if (db != null) unawaited(shelf.close());
     listener.dispose();
     timer?.cancel();
     super.dispose();
   }
 
   Future<void> refresh() async {
+    final store = db;
+    if (store == null) return;
     final id = ++request;
     timer?.cancel();
     try {
-      final store = db ??= widget.database ?? await openLedger();
+      final active = bookId;
+      final filter = tab == accountTab ? accountId : null;
       await postDue(store, DateTime.now());
-      final openMonths = expanded.keys.toList();
+      final openMonths = tab == historyTab
+          ? expanded.keys.toList()
+          : <String>[];
       final data = await Future.wait([
         balances(store),
         store.query('groups_', orderBy: 'rowid'),
         store.query('categories', orderBy: 'rowid'),
         store.query('templates', orderBy: 'due IS NULL, due, id DESC'),
         monthlyTotals(store),
+        dailyTotals(store, DateTime.now()),
+        store.rawQuery('SELECT max(at) latest FROM entries'),
+        if (filter != null)
+          transactions(
+            store,
+            DateTime(1),
+            DateTime(9999, 12, 31),
+            accountId: filter,
+          ),
         for (final key in openMonths) monthEntries(store, key),
       ]);
+      if (!mounted || id != request) return;
+      final latest = data[6].single['latest'];
+      if (book['last_entry'] != latest) {
+        await shelf.update(active, {'last_entry': latest});
+      }
       if (!mounted || id != request) return;
       setState(() {
         accounts = data[0];
@@ -90,8 +134,12 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
         categories = data[2];
         templates = data[3];
         months = {for (final row in data[4]) row['ym'] as String: row};
+        daily = data[5];
+        if (filter != null) filtered = data[7];
         for (final (i, key) in openMonths.indexed) {
-          if (expanded.containsKey(key)) expanded[key] = data[5 + i];
+          if (expanded.containsKey(key)) {
+            expanded[key] = data[(filter == null ? 7 : 8) + i];
+          }
         }
         expanded.removeWhere(
           (key, _) => key != selected && !months.containsKey(key),
@@ -119,15 +167,129 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     );
     if (!mounted) return;
     if (screen is EntryPage && ok == true && onChanged == null) {
-      tab = 0;
-      selectMonth(screen.draft.at);
+      if (tab != accountTab) {
+        tab = historyTab;
+        selectMonth(screen.draft.at);
+      }
     }
     await refresh();
     if (ok == true && mounted) onChanged?.call();
   }
 
-  void entry([RowData? template]) =>
-      open(EntryPage(db: db!, draft: Draft(accounts, categories, template)));
+  void entry([RowData? template]) {
+    final draft = Draft(accounts, categories, template);
+    if (tab == accountTab && template == null) draft.account = accountId!;
+    open(EntryPage(db: db!, draft: draft));
+  }
+
+  Future<void> createBook() async {
+    final name = await bookInput(context, '新建账本', '请输入账本名称');
+    if (!mounted || name == null) return;
+    try {
+      final id = await shelf.create(name);
+      if (mounted) await enterBook(id, 0);
+    } on FormatException catch (e) {
+      if (mounted) message(context, e.message);
+    } on DatabaseException catch (e) {
+      if (mounted) {
+        message(context, e.isUniqueConstraintError() ? '账本名称已存在' : '新建账本失败');
+      }
+    }
+  }
+
+  Future<void> enterBook(int id, int target) async {
+    if (switching) return;
+    setState(() => switching = true);
+    try {
+      final next = await shelf.store(id);
+      if (!mounted) return;
+      db = next;
+      bookId = id;
+      selectMonth(DateTime.now(), reset: true);
+      accountId = null;
+      filtered = [];
+      tab = [overview, historyTab, bookAccounts][target];
+      await refresh();
+    } catch (_) {
+      if (mounted) message(context, '打开账本失败');
+    } finally {
+      if (mounted) setState(() => switching = false);
+    }
+  }
+
+  Future<void> viewAccount(RowData row) async {
+    if (switching) return;
+    accountOrigin = tab;
+    setState(() {
+      switching = true;
+      accountId = row['id'] as int;
+      tab = accountTab;
+    });
+    await refresh();
+    if (mounted) setState(() => switching = false);
+  }
+
+  void goTab(int next) {
+    setState(() {
+      if (next != accountTab) {
+        accountId = null;
+        filtered = [];
+      }
+      tab = next;
+    });
+  }
+
+  void back() => goTab(switch (tab) {
+    accountTab => accountOrigin,
+    bookAccounts || historyTab => overview,
+    _ => 0,
+  });
+
+  Future<void> setBudget(int? value) async {
+    try {
+      await shelf.update(bookId, {'budget': value});
+      if (mounted) setState(() {});
+    } on DatabaseException {
+      if (mounted) message(context, '预算保存失败');
+    }
+  }
+
+  Widget accountHistory() {
+    final items = <Widget Function()>[
+      () => panel(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            label('当前余额（元）', size: 13),
+            gap(6),
+            FittedBox(
+              child: label(
+                '¥ ${money(account['balance'] as int)}',
+                size: 30,
+                bold: true,
+              ),
+            ),
+            gap(10),
+            label("${account['bucket']}   /   ${account['kind']}", size: 13),
+          ],
+        ),
+        gradient: true,
+        padding: 18,
+      ),
+      if (filtered.isEmpty)
+        () => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 46),
+          child: Center(child: label('暂无流水，点右上角 ＋ 记一笔', color: muted)),
+        ),
+    ];
+    addDays(items, filtered, forAccount: accountId);
+    return ListView.builder(
+      key: ValueKey((bookId, accountId)),
+      itemCount: items.length,
+      itemBuilder: (_, i) => items[i](),
+    );
+  }
+
   void editTemplate([RowData? row]) => open(
     TemplatePage(
       db: db!,
@@ -147,7 +309,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     try {
       if (action == 0) {
         final saved = await FilePicker.saveFile(
-          fileName: '轻记-${date(DateTime.now())}.json',
+          fileName: '轻记-$bookId-${date(DateTime.now())}.json',
           mimeType: 'application/json',
           bytes: await exportBook(db!),
         );
@@ -167,7 +329,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       if (!mounted ||
           !await confirm(
             context,
-            '导入 ${book['entries']!.length} 笔账单、${book['accounts']!.length} 个账户。将替换全部本地数据，请先备份。',
+            '导入 ${book['entries']!.length} 笔账单、${book['accounts']!.length} 个账户。将替换当前账本的数据，请先备份。',
             action: '替换账本',
           )) {
         return;
@@ -206,155 +368,231 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     if (error != null) {
       return Scaffold(
         body: Center(
-          child: TextButton(onPressed: refresh, child: Text('$error，点击重试')),
+          child: TextButton(
+            onPressed: db == null ? initialize : refresh,
+            child: Text('$error，点击重试'),
+          ),
         ),
       );
     }
-    if (accounts.isEmpty) {
+    if (accounts.isEmpty || switching) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final heading = ['日常账本', '财报', '', '支出模板', '我的账户'][tab];
-    return Scaffold(
-      appBar: tab == 1
-          ? null
-          : AppBar(
-              centerTitle: false,
-              titleSpacing: 22,
-              title: label(heading, size: 24, bold: true),
-              actions: [
-                if (tab == 0)
-                  TextButton(
-                    style: TextButton.styleFrom(backgroundColor: paper),
-                    onPressed: changeMonth,
-                    child: label('${month.year} 年 ${month.month} 月', size: 14),
-                  )
-                else
-                  IconButton.outlined(
-                    tooltip: '新建',
-                    onPressed: () {
-                      if (tab == 3) editTemplate();
-                      if (tab == 4) addAccount();
-                    },
-                    style: IconButton.styleFrom(
-                      backgroundColor: paper,
-                      side: const BorderSide(color: blue),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+    final heading = switch (tab) {
+      overview => book['name'] as String,
+      historyTab => '账本流水',
+      3 => '支出模板',
+      accountTab => account['name'] as String,
+      _ => '我的账户',
+    };
+    final active = tab >= overview ? 0 : tab;
+    return PopScope(
+      canPop: tab < overview,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) back();
+      },
+      child: Scaffold(
+        backgroundColor: tab == 0 ? paper : bg,
+        appBar: tab == 1 || tab == 0
+            ? null
+            : AppBar(
+                centerTitle: false,
+                leading: tab >= overview
+                    ? IconButton(
+                        tooltip: '返回',
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: back,
+                      )
+                    : null,
+                titleSpacing: tab >= overview ? 0 : 22,
+                title: label(
+                  heading,
+                  size: tab >= overview ? 19 : 24,
+                  bold: true,
+                  lines: 1,
+                ),
+                actions: [
+                  if (tab == overview)
+                    IconButton(
+                      tooltip: '切换账本',
+                      onPressed: () => goTab(0),
+                      icon: glyph('bookopen'),
+                    )
+                  else if (tab == historyTab)
+                    TextButton(
+                      style: TextButton.styleFrom(backgroundColor: paper),
+                      onPressed: changeMonth,
+                      child: label(
+                        '${month.year} 年 ${month.month} 月',
+                        size: 14,
                       ),
-                    ),
-                    icon: glyph('plus', 20),
-                  ),
-                const SizedBox(width: 20),
-              ],
-            ),
-      body: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-          child: switch (tab) {
-            1 => Reports(
-              db: db!,
-              year: month.year,
-              revision: request,
-              buildDays: (rows, reload) {
-                final items = <Widget Function()>[];
-                addDays(items, rows, onChanged: reload);
-                return ListView.builder(
-                  itemCount: items.length,
-                  itemBuilder: (_, i) => items[i](),
-                );
-              },
-            ),
-            3 => Templates(rows: templates, edit: editTemplate, record: entry),
-            4 => Accounts(
-              db: db!,
-              refresh: refresh,
-              groups: groups,
-              accounts: accounts,
-              add: addAccount,
-              transfer: transfer,
-            ),
-            _ => history(),
-          },
-        ),
-      ),
-      bottomNavigationBar: Material(
-        color: paper,
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 74,
-            child: Row(
-              children: [
-                for (final (i, name) in ['明细', '财报', '记一笔', '模板', '我的'].indexed)
-                  Expanded(
-                    child: Semantics(
-                      label: i == 2 ? name : null,
-                      selected: tab == i,
-                      button: true,
-                      child: InkWell(
-                        splashFactory: NoSplash.splashFactory,
-                        overlayColor: const WidgetStatePropertyAll(
-                          Colors.transparent,
+                    )
+                  else
+                    IconButton.outlined(
+                      tooltip: tab == accountTab ? '记一笔' : '新建',
+                      onPressed: () {
+                        if (tab == 3) editTemplate();
+                        if (tab == 4 || tab == bookAccounts) addAccount();
+                        if (tab == accountTab) entry();
+                      },
+                      style: IconButton.styleFrom(
+                        backgroundColor: paper,
+                        side: const BorderSide(color: blue),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        onTap: () {
-                          if (i == 2) {
-                            entry();
-                          } else {
-                            setState(() => tab = i);
-                          }
-                        },
-                        child: i == 2
-                            ? Center(
-                                child: Container(
-                                  width: 50,
-                                  height: 50,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: blue,
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: glyph('plus', 28, paper),
-                                ),
-                              )
-                            : Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    height: 30,
-                                    child: Center(
-                                      child: i == 1
-                                          ? Icon(
-                                              Icons.bar_chart_rounded,
-                                              size: 23,
-                                              color: tab == i ? action : muted,
-                                            )
-                                          : glyph(
-                                              switch (i) {
-                                                0 => 'bookopen',
-                                                3 => 'layers_nav',
-                                                _ => 'creditcard',
-                                              },
-                                              21,
-                                              tab == i ? action : muted,
-                                            ),
-                                    ),
-                                  ),
-                                  gap(3),
-                                  label(
-                                    name,
-                                    size: 12,
-                                    color: i == tab ? action : muted,
-                                  ),
-                                ],
-                              ),
                       ),
+                      icon: glyph('plus', 20),
                     ),
-                  ),
-              ],
-            ),
+                  const SizedBox(width: 20),
+                ],
+              ),
+        body: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: switch (tab) {
+              0 => BooksPage(
+                shelf: shelf,
+                activeId: bookId,
+                enter: enterBook,
+                refresh: refresh,
+                create: createBook,
+              ),
+              overview => Overview(
+                key: ValueKey(bookId),
+                days: daily,
+                budget: book['budget'] as int?,
+                setBudget: setBudget,
+                accounts: () => goTab(bookAccounts),
+                reports: () => goTab(1),
+                details: () => enterBook(bookId, 1),
+              ),
+              accountTab => accountHistory(),
+              1 => Reports(
+                db: db!,
+                year: month.year,
+                revision: request,
+                buildDays: (rows, reload) {
+                  final items = <Widget Function()>[];
+                  addDays(items, rows, onChanged: reload);
+                  return ListView.builder(
+                    itemCount: items.length,
+                    itemBuilder: (_, i) => items[i](),
+                  );
+                },
+              ),
+              3 => Templates(
+                rows: templates,
+                edit: editTemplate,
+                record: entry,
+              ),
+              4 || bookAccounts => Accounts(
+                view: viewAccount,
+                db: db!,
+                refresh: refresh,
+                groups: groups,
+                accounts: accounts,
+                add: addAccount,
+                transfer: transfer,
+              ),
+              _ => history(),
+            },
           ),
         ),
+        bottomNavigationBar: tab == accountTab
+            ? null
+            : Material(
+                color: paper,
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    height: 74,
+                    child: Row(
+                      children: [
+                        for (final (i, name) in [
+                          '账本',
+                          '财报',
+                          '记一笔',
+                          '模板',
+                          '我的',
+                        ].indexed)
+                          Expanded(
+                            child: Semantics(
+                              label: i == 2 ? name : null,
+                              selected: active == i,
+                              button: true,
+                              child: InkWell(
+                                splashFactory: NoSplash.splashFactory,
+                                overlayColor: const WidgetStatePropertyAll(
+                                  Colors.transparent,
+                                ),
+                                onTap: () {
+                                  if (i == 2) {
+                                    entry();
+                                  } else {
+                                    goTab(i);
+                                  }
+                                },
+                                child: i == 2
+                                    ? Center(
+                                        child: Container(
+                                          width: 50,
+                                          height: 50,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: blue,
+                                            borderRadius: BorderRadius.circular(
+                                              18,
+                                            ),
+                                          ),
+                                          child: glyph('plus', 28, paper),
+                                        ),
+                                      )
+                                    : Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          SizedBox(
+                                            height: 30,
+                                            child: Center(
+                                              child: i == 1
+                                                  ? Icon(
+                                                      Icons.bar_chart_rounded,
+                                                      size: 23,
+                                                      color: active == i
+                                                          ? action
+                                                          : muted,
+                                                    )
+                                                  : glyph(
+                                                      switch (i) {
+                                                        0 => 'bookopen',
+                                                        3 => 'layers_nav',
+                                                        _ => 'creditcard',
+                                                      },
+                                                      21,
+                                                      active == i
+                                                          ? action
+                                                          : muted,
+                                                    ),
+                                            ),
+                                          ),
+                                          gap(3),
+                                          label(
+                                            name,
+                                            size: 12,
+                                            color: i == active ? action : muted,
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -641,6 +879,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     List<Widget Function()> items,
     List<RowData> entries, {
     VoidCallback? onChanged,
+    int? forAccount,
   }) {
     final daily = <String, List<RowData>>{};
     for (final r in entries) {
@@ -654,14 +893,23 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
           ? '昨天  '
           : '';
       final sum = rows
-          .where((e) => e['flow'] == '收支')
+          .where((e) => forAccount != null || e['flow'] == '收支')
           .fold<int>(
             0,
-            (v, r) => v + (r['amount'] as int) * (r['income'] == 1 ? 1 : -1),
+            (v, r) =>
+                v +
+                (r['amount'] as int) *
+                    (r['income'] == 1 ||
+                            (forAccount != null && r['target'] == forAccount)
+                        ? 1
+                        : -1),
           );
       items.add(
         () => section(
-          prefix + day.substring(5).replaceFirst('-', '.'),
+          prefix +
+              (forAccount != null && !day.startsWith('${now.year}-')
+                  ? day
+                  : day.substring(5).replaceFirst('-', '.')),
           label('净额  ¥ ${money(sum)}', size: 13, color: action),
         ),
       );
@@ -676,7 +924,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                   ? const Radius.circular(21)
                   : Radius.zero,
             ),
-            child: transaction(r, onChanged),
+            child: transaction(r, onChanged, forAccount),
           ),
         );
       }
@@ -730,13 +978,15 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     }
   }
 
-  Widget transaction(RowData r, VoidCallback? onChanged) {
+  Widget transaction(RowData r, VoidCallback? onChanged, int? forAccount) {
     final description =
         '${r['parent']} · ${r['accountName']}${r['targetName'] == null ? '' : ' → ${r['targetName']}'}  ${clock(parseDate(r['at'])!)}';
+    final incoming =
+        r['income'] == 1 || (forAccount != null && r['target'] == forAccount);
     final amount =
-        '${r['target'] != null
+        '${r['target'] != null && forAccount == null
             ? '↔ '
-            : r['income'] == 1
+            : incoming
             ? '+'
             : '−'}${money(r['amount'] as int)}';
     return SwipeRow(
@@ -745,7 +995,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       title: (r['child'] == '' ? r['parent'] : r['child']) as String,
       subtitle: description,
       amount: amount,
-      amountColor: r['income'] == 1 ? action : ink,
+      amountColor: incoming ? action : ink,
       edit: () => editEntry(r, onChanged),
       remove: () => removeEntry(r, amount, onChanged),
       onTap: () async {

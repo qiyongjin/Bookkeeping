@@ -74,8 +74,8 @@ Future<void> createLedger(Database db, int version) async {
   if (version >= 2) await upgradeLedger(db, 1, version);
 }
 
-Future<Database> openLedger() async => openDatabase(
-  'qingji.db',
+Future<Database> openLedger([String path = 'qingji.db']) async => openDatabase(
+  path,
   version: 2,
   onUpgrade: upgradeLedger,
   onCreate: createLedger,
@@ -163,8 +163,9 @@ Future<List<RowData>> monthlyTotals(DatabaseExecutor db) => db.rawQuery("""
 Future<List<RowData>> transactions(
   Database db,
   DateTime from,
-  DateTime until,
-) => db.rawQuery(
+  DateTime until, {
+  int? accountId,
+}) => db.rawQuery(
   """
  SELECT e.*,coalesce(i.flow,'收支') flow,i.target,i.members,i.projects,i.merchants,
  a.name accountName,a.bucket,t.name targetName,r.entry receipt,root.icon parentIcon
@@ -172,9 +173,15 @@ Future<List<RowData>> transactions(
  LEFT JOIN entry_info i ON e.id=i.entry LEFT JOIN accounts t ON i.target=t.id
  LEFT JOIN receipts r ON e.id=r.entry
  LEFT JOIN categories root ON root.income=e.income AND root.parent=e.parent AND root.child=''
- WHERE e.at>=? AND e.at<? ORDER BY e.at DESC,e.id DESC
+ WHERE e.at>=? AND e.at<?
+ ${accountId == null ? '' : 'AND (e.account=? OR i.target=?)'}
+ ORDER BY e.at DESC,e.id DESC
  """,
-  [from.toIso8601String(), until.toIso8601String()],
+  [
+    from.toIso8601String(),
+    until.toIso8601String(),
+    if (accountId != null) ...[accountId, accountId],
+  ],
 );
 
 Future<void> recordEntry(

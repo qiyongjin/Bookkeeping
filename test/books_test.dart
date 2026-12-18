@@ -1,0 +1,132 @@
+import 'dart:io';
+
+import 'package:bookkeeping/books.dart';
+import 'package:bookkeeping/ledger.dart';
+import 'package:bookkeeping/main.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'edit_entry_test.dart' show memoryBook, lunch, now;
+
+void main() {
+  test('重启后账本、预算与流水独立，跨账本报表不重复统计转账', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    final tmp = await Directory.systemTemp.createTemp('books_');
+    final old = await databaseFactory.getDatabasesPath();
+    await databaseFactory.setDatabasesPath(tmp.path);
+    addTearDown(() async {
+      await databaseFactory.setDatabasesPath(old);
+      await tmp.delete(recursive: true);
+    });
+    final root = await openLedger();
+    addTearDown(root.close);
+    await recordEntry(root, lunch);
+    final s = BookShelf(root);
+    await s.init();
+    final id = await s.create(' 旅行 ');
+    await expectLater(s.create('旅行'), throwsA(isA<DatabaseException>()));
+    final travel = await s.store(id);
+    expect(await travel.query('entries'), isEmpty);
+    await s.update(id, {'budget': 90000});
+    await recordEntry(travel, {...lunch, 'amount': 780});
+    await recordEntry(travel, lunch, flow: '转账', target: 2);
+    await s.close();
+    final after = BookShelf(root);
+    await after.init();
+    addTearDown(after.close);
+    final rows = await after.compare(now);
+    expect(rows.map((b) => b['name']), ['总资产', '旅行']);
+    expect(rows.map((b) => b['budget']), [null, 90000]);
+    expect(rows.map((b) => b['expense']), [2500, 780]);
+    expect(await root.query('entries'), hasLength(1));
+  });
+
+  testWidgets('总资产 → 账户 → 支付宝，只看相关流水，新增默认使用支付宝', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = (await tester.runAsync(memoryBook))!;
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    final tmp = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('book_ui_'),
+    ))!;
+    final old = (await tester.runAsync(databaseFactory.getDatabasesPath))!;
+    await tester.runAsync(() => databaseFactory.setDatabasesPath(tmp.path));
+    addTearDown(() async {
+      await databaseFactory.setDatabasesPath(old);
+      await tmp.delete(recursive: true);
+    });
+    addTearDown(db.close);
+    await tester.runAsync(() async {
+      await recordEntry(db, lunch);
+      await recordEntry(db, {
+        ...lunch,
+        'child': '晚餐',
+        'amount': 3470,
+        'account': 2,
+      });
+      await recordEntry(
+        db,
+        {...lunch, 'child': '转账', 'amount': 4300},
+        flow: '转账',
+        target: 2,
+      );
+      await recordEntry(
+        db,
+        {...lunch, 'child': '转账', 'amount': 200, 'account': 2},
+        flow: '转账',
+        target: 1,
+      );
+    });
+    Future<void> settle() async {
+      await tester.pump();
+      for (int i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> tap(Finder f) async {
+      await tester.tap(f.hitTestable().last);
+      await settle();
+    }
+
+    await tester.pumpWidget(Qingji(database: db));
+    await settle();
+    for (final name in ['总资产', '账户', '支付宝']) {
+      await tap(find.text(name));
+    }
+    expect(find.text('午餐'), findsNothing);
+    for (final title in ['晚餐', '+43.00', '−2.00', '¥ 6.30']) {
+      expect(find.text(title), findsOneWidget);
+    }
+    await tap(find.byTooltip('记一笔'));
+    expect(find.text('支付宝'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('amount')), '12.34');
+    await settle();
+    await tap(find.text('保存支出'));
+    expect(find.text('−12.34'), findsOneWidget);
+    expect(find.text('¥ −6.04'), findsOneWidget);
+    expect(find.text('午餐'), findsNothing);
+    final saved = (await tester.runAsync(
+      () => db.query('entries', where: 'amount=1234'),
+    ))!.single;
+    expect(saved['account'], 2);
+    await tap(find.byTooltip('返回'));
+    expect(find.text('−6.04'), findsOneWidget);
+    await tap(find.text('账本'));
+    await tap(find.text('新建账本'));
+    await tester.enterText(find.byType(TextField).last, '旅行');
+    await tap(find.text('创建账本'));
+    expect(find.text('旅行'), findsOneWidget);
+    await tap(find.byTooltip('查看流水'));
+    expect(find.text('本月暂无账单，点 ＋ 记一笔'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle();
+  });
+}

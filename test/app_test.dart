@@ -45,7 +45,7 @@ void main() {
 
     await tester.pumpWidget(Qingji(database: db));
     await settle();
-    expect(find.text('日常账本'), findsOneWidget);
+    expect(find.text('总资产'), findsOneWidget);
     await hit(find.bySemanticsLabel('记一笔').first);
     await tap('保存支出');
     expect((await tester.runAsync(() => db.query('entries')))!.length, 0);
@@ -165,6 +165,8 @@ void main() {
 
     await tap('支付宝');
     expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byTooltip('记一笔'), findsOneWidget);
+    await hit(find.byTooltip('返回'));
     await swipe('支付宝');
     await hit(find.text('编辑').hitTestable());
     expect(find.text('编辑账户'), findsOneWidget);

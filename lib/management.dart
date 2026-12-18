@@ -321,6 +321,7 @@ class Accounts extends StatelessWidget {
   const Accounts({
     required this.db,
     required this.refresh,
+    required this.view,
     this.transfer,
     super.key,
     required this.groups,
@@ -330,6 +331,7 @@ class Accounts extends StatelessWidget {
   final List<String> groups;
   final List<RowData> accounts;
   final ValueChanged<String> add;
+  final ValueChanged<RowData> view;
   final VoidCallback? transfer;
   int sum(Iterable<RowData> list) =>
       list.fold(0, (v, r) => v + (r['balance'] as int));
@@ -409,6 +411,7 @@ class Accounts extends StatelessWidget {
                   title: a['name'] as String,
                   subtitle: a['kind'] as String,
                   amount: money(a['balance'] as int),
+                  onTap: () => view(a),
                   edit: () => edit(c, a),
                   remove: () => remove(c, a),
                 ),

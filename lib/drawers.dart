@@ -320,6 +320,7 @@ class _PickerState extends State<_Picker> {
                     refresh: reload,
                   )
                 : Accounts(
+                    view: (row) => Navigator.pop(context, row),
                     db: db,
                     refresh: reload,
                     groups: groups,

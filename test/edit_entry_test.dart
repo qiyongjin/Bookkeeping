@@ -69,6 +69,10 @@ void main() {
     final older = find.byKey(ValueKey('month-${last.substring(0, 7)}'));
     await tester.pumpWidget(Qingji(database: db));
     await settle();
+    await tester.tap(find.text('总资产'));
+    await settle();
+    await tester.tap(find.byTooltip('查看流水'));
+    await settle();
     expect(find.text('午餐'), findsOneWidget);
     expect(find.text('晚餐'), findsNothing);
     expect(find.text('2 笔'), findsOneWidget);
@@ -154,6 +158,10 @@ void main() {
 
     await tester.pumpWidget(Qingji(database: db));
     await settle();
+    await tester.tap(find.text('总资产'));
+    await settle();
+    await tester.tap(find.byTooltip('查看流水'));
+    await settle();
     await swipe();
     await tap('编辑');
     final input = find.byKey(const Key('amount'));
@@ -191,7 +199,11 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await settle();
     expect(find.text('33.80'), findsOneWidget);
-    await tap('明细');
+    await tap('账本');
+    await tester.tap(find.text('总资产'));
+    await settle();
+    await tester.tap(find.byTooltip('查看流水'));
+    await settle();
     await swipe();
     await tap('删除');
     await tap('取消');
