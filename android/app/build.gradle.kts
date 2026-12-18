@@ -4,6 +4,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val preview = System.getenv("BOOKKEEPING_PREVIEW") == "true"
+
 android {
     namespace = "com.qiyongjin.bookkeeping"
     compileSdk = flutter.compileSdkVersion
@@ -15,10 +17,8 @@ android {
     }
 
     defaultConfig {
-        // 试用包与旧版并存，避免测试签名变化导致用户卸载原账本。
-        val preview = System.getenv("BOOKKEEPING_PREVIEW") == "true"
-        applicationId = if (preview) "com.qiyongjin.bookkeeping.preview023" else "com.qiyongjin.bookkeeping"
-        manifestPlaceholders["appLabel"] = if (preview) "轻记 0.2.3" else "轻记"
+        applicationId = if (preview) "com.qiyongjin.bookkeeping.preview" else "com.qiyongjin.bookkeeping"
+        manifestPlaceholders["appLabel"] = "轻记"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -33,9 +33,8 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 预览包在本机使用固定密钥签名。
+            if (!preview) signingConfig = signingConfigs.getByName("debug")
         }
     }
 }

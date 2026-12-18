@@ -269,8 +269,20 @@ class _HomeState extends State<Home> {
                     child: Semantics(
                       label: i == 2 ? name : null,
                       selected: tab == i,
-                      child: tap(
-                        i == 2
+                      button: true,
+                      child: InkWell(
+                        splashFactory: NoSplash.splashFactory,
+                        overlayColor: const WidgetStatePropertyAll(
+                          Colors.transparent,
+                        ),
+                        onTap: () {
+                          if (i == 2) {
+                            entry();
+                          } else {
+                            setState(() => tab = i);
+                          }
+                        },
+                        child: i == 2
                             ? Center(
                                 child: Container(
                                   width: 50,
@@ -286,54 +298,34 @@ class _HomeState extends State<Home> {
                             : Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Container(
-                                    width: 46,
+                                  SizedBox(
                                     height: 30,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: i == tab
-                                          ? blue.withValues(alpha: .13)
-                                          : null,
-                                      borderRadius: BorderRadius.circular(14),
+                                    child: Center(
+                                      child: i == 1
+                                          ? Icon(
+                                              Icons.bar_chart_rounded,
+                                              size: 23,
+                                              color: tab == i ? action : muted,
+                                            )
+                                          : glyph(
+                                              switch (i) {
+                                                0 => 'bookopen',
+                                                3 => 'layers_nav',
+                                                _ => 'creditcard',
+                                              },
+                                              21,
+                                              tab == i ? action : muted,
+                                            ),
                                     ),
-                                    child: i == 1
-                                        ? Icon(
-                                            Icons.bar_chart_rounded,
-                                            size: 23,
-                                            color: tab == 1 ? action : muted,
-                                          )
-                                        : glyph(
-                                            [
-                                              i == tab
-                                                  ? 'bookopen_on'
-                                                  : 'bookopen',
-                                              'grid',
-                                              'plus',
-                                              i == tab
-                                                  ? 'layers_on'
-                                                  : 'layers_nav',
-                                              'creditcard',
-                                            ][i],
-                                            21,
-                                            i == tab ? action : muted,
-                                          ),
                                   ),
                                   gap(3),
                                   label(
                                     name,
                                     size: 12,
-                                    bold: i == tab,
                                     color: i == tab ? action : muted,
                                   ),
                                 ],
                               ),
-                        () {
-                          if (i == 2) {
-                            entry();
-                          } else {
-                            setState(() => tab = i);
-                          }
-                        },
                       ),
                     ),
                   ),

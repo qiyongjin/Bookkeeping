@@ -501,7 +501,12 @@ class _SwipeRowState extends State<SwipeRow>
     }
   }
 
-  Widget actionButton(String title, Color color, VoidCallback run) => SizedBox(
+  Widget actionButton(
+    String title,
+    Color color,
+    VoidCallback run, {
+    Color textColor = paper,
+  }) => SizedBox(
     width: width / 2,
     child: Material(
       color: color,
@@ -510,7 +515,7 @@ class _SwipeRowState extends State<SwipeRow>
           close();
           run();
         },
-        child: Center(child: label(title, color: paper, bold: true)),
+        child: Center(child: label(title, color: textColor, bold: true)),
       ),
     ),
   );
@@ -597,7 +602,12 @@ class _SwipeRowState extends State<SwipeRow>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    actionButton('编辑', action, widget.edit),
+                    actionButton(
+                      '编辑',
+                      LedgerColors.edit,
+                      widget.edit,
+                      textColor: ink,
+                    ),
                     actionButton('删除', LedgerColors.danger, widget.remove),
                   ],
                 ),
