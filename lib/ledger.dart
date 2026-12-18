@@ -212,3 +212,17 @@ Future<void> recordEntry(
   }
   if (photo != null) await tx.insert('receipts', {'entry': id, 'photo': photo});
 });
+
+Future<void> deleteAccount(Database db, int id) => db.transaction((tx) async {
+  final linked = await tx.rawQuery(
+    'SELECT 1 FROM entries WHERE account=? UNION ALL SELECT 1 FROM entry_info WHERE target=? UNION ALL SELECT 1 FROM templates WHERE account=? LIMIT 1',
+    [id, id, id],
+  );
+  if (linked.isNotEmpty) throw const FormatException('账户已关联账单或模板，无法删除');
+  final rows = await tx.delete(
+    'accounts',
+    where: 'id=? AND (SELECT count(*) FROM accounts)>1',
+    whereArgs: [id],
+  );
+  if (rows == 0) throw const FormatException('至少保留一个账户');
+});

@@ -245,33 +245,10 @@ class _ReportsState extends State<Reports> {
               ),
             ],
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final (i, s) in reportTabs.indexed)
-                tap(
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Column(
-                      children: [
-                        label(
-                          s,
-                          size: 14,
-                          color: i == dimension ? action : muted,
-                          bold: i == dimension,
-                        ),
-                        gap(4),
-                        Container(
-                          height: 3,
-                          width: 23,
-                          color: i == dimension ? blue : Colors.transparent,
-                        ),
-                      ],
-                    ),
-                  ),
-                  () => setState(() => dimension = i),
-                ),
-            ],
+          sectionTabs(
+            reportTabs,
+            dimension,
+            (i) => setState(() => dimension = i),
           ),
           Expanded(
             child: ListView(

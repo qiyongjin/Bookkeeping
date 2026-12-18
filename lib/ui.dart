@@ -116,13 +116,97 @@ Widget button(String title, VoidCallback? onTap) => SizedBox(
     child: Text(title, style: const TextStyle(fontFamily: 'Roboto')),
   ),
 );
-Widget tap(Widget child, VoidCallback onTap) => Semantics(
-  button: true,
-  child: InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(14),
-    child: child,
-  ),
+Widget tap(Widget child, VoidCallback onTap) =>
+    _Press(onTap: onTap, child: child);
+
+class _Press extends StatefulWidget {
+  const _Press({required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
+  @override
+  State<_Press> createState() => _PressState();
+}
+
+class _PressState extends State<_Press> {
+  bool pressed = false;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: InkWell(
+      onTap: widget.onTap,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      onHighlightChanged: (v) => setState(() => pressed = v),
+      child: AnimatedContainer(
+        duration: Duration(milliseconds: pressed ? 60 : 130),
+        foregroundDecoration: BoxDecoration(
+          color: blue.withValues(alpha: pressed ? 0.12 : 0),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: widget.child,
+      ),
+    ),
+  );
+}
+
+Widget sectionTabs(
+  List<String> titles,
+  int index,
+  ValueChanged<int> select,
+) => LayoutBuilder(
+  builder: (context, c) {
+    final font = MediaQuery.textScalerOf(context).scale(14);
+    final widths = [
+      for (final t in titles)
+        (t.length * font + 14).clamp(42.0, double.infinity).toDouble(),
+    ];
+    final spare = (c.maxWidth - widths.reduce((a, b) => a + b)) / titles.length;
+    final height = (font * 1.6 + 24).clamp(48.0, double.infinity).toDouble();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (i, title) in titles.indexed)
+            Semantics(
+              selected: i == index,
+              child: tap(
+                SizedBox(
+                  key: ValueKey('tab-$title'),
+                  width: widths[i] + (spare > 0 ? spare : 0),
+                  height: height,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      label(
+                        title,
+                        size: 14,
+                        bold: i == index,
+                        color: i == index ? action : muted,
+                      ),
+                      Positioned(
+                        bottom: 4,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          curve: Curves.easeOut,
+                          width: i == index ? 22 : 0,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: blue,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                () => select(i),
+              ),
+            ),
+        ],
+      ),
+    );
+  },
 );
 
 Widget choice(String text, bool active, VoidCallback onTap) => Semantics(
@@ -200,22 +284,47 @@ Widget field(
   bool number = false,
 }) => Padding(
   padding: const EdgeInsets.symmetric(horizontal: 16),
-  child: TextFormField(
-    key: ValueKey(title),
-    initialValue: initial,
-    textInputAction: TextInputAction.done,
-    keyboardType: number
-        ? const TextInputType.numberWithOptions(decimal: true)
-        : TextInputType.text,
-    onChanged: change,
-    textAlign: TextAlign.right,
-    maxLength: number ? 13 : 40,
-    decoration: InputDecoration(
-      labelText: title,
-      hintText: number ? '请输入金额' : '请输入$title',
-      counterText: '',
-      floatingLabelBehavior: FloatingLabelBehavior.always,
-      border: InputBorder.none,
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 56),
+    child: Center(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          label(title, color: muted),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              label: title,
+              child: TextFormField(
+                key: ValueKey(title),
+                initialValue: initial,
+                textInputAction: TextInputAction.done,
+                keyboardType: number
+                    ? const TextInputType.numberWithOptions(decimal: true)
+                    : TextInputType.text,
+                onChanged: change,
+                textAlign: TextAlign.right,
+                textAlignVertical: TextAlignVertical.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: ink,
+                ),
+                maxLength: number ? 13 : 40,
+                decoration: InputDecoration(
+                  hintText: number ? '请输入金额' : '请输入$title',
+                  hintStyle: const TextStyle(color: muted),
+                  counterText: '',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  border: InputBorder.none,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   ),
 );

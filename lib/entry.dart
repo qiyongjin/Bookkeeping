@@ -40,6 +40,9 @@ class Draft {
       )
       .firstOrNull;
   void reset() {
+    if (!accounts.any((a) => a['id'] == account)) {
+      account = accounts.first['id'] as int;
+    }
     if (!roots.any((r) => r['parent'] == parent)) {
       parent = roots.firstOrNull?['parent'] as String? ?? '';
     }
@@ -94,6 +97,10 @@ class Draft {
     );
     accounts = await balances(db);
     final id = r?['id'] as int? ?? current;
+    if (!accounts.any((a) => a['id'] == account)) {
+      account = accounts.first['id'] as int;
+    }
+    if (!accounts.any((a) => a['id'] == id)) return null;
     if (!destination && id != null) account = id;
     return id;
   }
@@ -168,6 +175,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
     }
     setState(() {
       kind = next;
+      if (kind != '转账') target = null;
       d.income = kind == '收入' ? 1 : 0;
       d.reset();
       if (kind == '余额') d.at = DateTime.now();
@@ -292,8 +300,10 @@ class _EntryPageState extends State<EntryPage> with Saving {
     );
     if (!mounted) return;
     setState(() {
-      if (destination) target = id;
-      if (target == d.account) target = null;
+      if (destination && id != d.account) target = id;
+      if (target == d.account || !d.accounts.any((a) => a['id'] == target)) {
+        target = null;
+      }
     });
     if (destination && id == d.account) message(context, '请选择不同的转入账户');
   }
@@ -393,6 +403,37 @@ class _EntryPageState extends State<EntryPage> with Saving {
     );
   }
 
+  Widget transferAccount(String title, String? name, VoidCallback select) =>
+      Expanded(
+        child: tap(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
+            child: Column(
+              children: [
+                label(title, size: 13, color: muted),
+                gap(5),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: label(
+                        name ?? '选择账户',
+                        lines: 1,
+                        bold: true,
+                        color: name == null ? action : ink,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    glyph('chevrondown', 15, muted),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          select,
+        ),
+      );
+
   Widget detail(
     IconData icon,
     String title,
@@ -423,42 +464,8 @@ class _EntryPageState extends State<EntryPage> with Saving {
       context,
       '记一笔',
       [
-        LayoutBuilder(
-          builder: (context, c) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final s in kinds)
-                  SizedBox(
-                    width: (c.maxWidth / 8).clamp(42.0, 72.0).toDouble(),
-                    child: tap(
-                      Column(
-                        children: [
-                          label(
-                            s,
-                            bold: s == kind,
-                            size: 14,
-                            color: s == kind ? action : muted,
-                          ),
-                          gap(6),
-                          Container(
-                            width: 22,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(3),
-                              color: s == kind ? blue : Colors.transparent,
-                            ),
-                          ),
-                        ],
-                      ),
-                      () => change(s),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        gap(20),
+        sectionTabs(kinds, kinds.indexOf(kind), (i) => change(kinds[i])),
+        gap(10),
         panel(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -533,19 +540,25 @@ class _EntryPageState extends State<EntryPage> with Saving {
                   d.selected == null ? '选择分类' : d.category,
                   category,
                 ),
-              detail(
-                Icons.credit_card,
-                kind == '转账' ? '转出' : '账户',
-                d.accountName,
-                account,
-              ),
-              if (kind == '转账')
-                detail(
-                  Icons.credit_card,
-                  '转入',
-                  dest?['name'] as String? ?? '选择转入账户',
-                  () => account(true),
+              if (kind == '转账') ...[
+                Row(
+                  children: [
+                    transferAccount(
+                      '转入',
+                      dest?['name'] as String?,
+                      () => account(true),
+                    ),
+                    const Icon(
+                      Icons.arrow_forward_rounded,
+                      color: action,
+                      size: 24,
+                    ),
+                    transferAccount('转出', d.accountName, account),
+                  ],
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+              ] else
+                detail(Icons.credit_card, '账户', d.accountName, account),
               if (kind != '余额')
                 detail(
                   Icons.calendar_today_outlined,

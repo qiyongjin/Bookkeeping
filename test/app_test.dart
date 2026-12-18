@@ -36,6 +36,13 @@ void main() {
     }
 
     Future<void> tap(String s) => hit(find.text(s).first);
+    void aligned(String title, String hint) {
+      final left = tester.getCenter(find.text(title).last);
+      final right = tester.getCenter(find.text(hint).last);
+      expect(left.dx, lessThan(right.dx));
+      expect(left.dy, closeTo(right.dy, 1.5));
+    }
+
     await tester.pumpWidget(Qingji(database: db));
     await settle();
     expect(find.text('日常账本'), findsOneWidget);
@@ -63,6 +70,7 @@ void main() {
     await hit(find.bySemanticsLabel('记一笔').first);
     await tap('分类管理');
     await tap('＋  添加二级分类');
+    aligned('分类名称', '请输入分类名称');
     await tester.enterText(find.byType(TextFormField).first, '下午茶');
     await settle();
     expect(find.text('按名称匹配'), findsOneWidget);
@@ -94,7 +102,10 @@ void main() {
     expect(find.text('通勤'), findsWidgets);
     await tap('账户');
     await hit(find.byTooltip('新建'));
+    aligned('账户名称', '请输入账户名称');
+    aligned('初始余额', '请输入金额');
     await tap('账户组');
+    aligned('账户组名称', '请输入账户组名称');
     await tester.enterText(find.byType(TextFormField).first, '旅行');
     await settle();
     await tap('保存账户组');
@@ -135,6 +146,73 @@ void main() {
     await tester.enterText(input, '2');
     await tap('保存转账');
     expect(find.text('¥ −18.23'), findsOneWidget);
+    void centered(String s) {
+      final box = tester.getRect(find.byKey(ValueKey('tab-$s')));
+      expect(tester.getCenter(find.text(s).first), box.center);
+    }
+
+    await tap('账户');
+    Future<void> swipe(String title) async {
+      final item = find.text(title).first;
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.dragFrom(
+        tester.getCenter(item) + const Offset(160, 0),
+        const Offset(-180, 0),
+      );
+      await settle();
+    }
+
+    await tap('支付宝');
+    expect(find.byType(AlertDialog), findsNothing);
+    await swipe('支付宝');
+    await hit(find.text('编辑').hitTestable());
+    expect(find.text('编辑账户'), findsOneWidget);
+    expect(find.text('支付宝'), findsWidgets);
+    await tester.enterText(find.byType(TextFormField).first, '支付宝钱包');
+    await tester.enterText(find.byType(TextFormField).last, '80.25');
+    await settle();
+    await tap('保存修改');
+    expect(find.text('支付宝钱包'), findsOneWidget);
+    expect(find.text('57.25'), findsOneWidget);
+    await swipe('现金');
+    await hit(find.text('删除').hitTestable());
+    await tap('取消');
+    expect(find.text('现金'), findsOneWidget);
+    await swipe('现金');
+    await hit(find.text('删除').hitTestable());
+    await hit(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('删除')),
+    );
+    expect(find.text('现金'), findsNothing);
+    await swipe('支付宝钱包');
+    await hit(find.text('删除').hitTestable());
+    await hit(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('删除')),
+    );
+    expect(find.text('支付宝钱包'), findsOneWidget);
+    await hit(find.bySemanticsLabel('记一笔').first);
+    await tap('借贷');
+    centered('借贷');
+    await tap('转账');
+    centered('转账');
+    final incoming = tester.getCenter(find.text('转入'));
+    final outgoing = tester.getCenter(find.text('转出'));
+    expect(incoming.dx, lessThan(outgoing.dx));
+    expect(incoming.dy, outgoing.dy);
+    await tap('转出');
+    await tap('支付宝钱包');
+    await tap('转入');
+    await tap('微信零钱');
+    await tester.enterText(input, '7.25');
+    await tap('保存转账');
+    final after = (await tester.runAsync(() => balances(db)))!;
+    expect(after.firstWhere((a) => a['name'] == '支付宝钱包')['balance'], 5000);
+    expect(after.firstWhere((a) => a['name'] == '微信零钱')['balance'], 1202);
+    await tap('财报');
+    centered('基础统计');
+    await tap('分类');
+    centered('分类');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -319,7 +319,13 @@ class _PickerState extends State<_Picker> {
                     add: add,
                     refresh: reload,
                   )
-                : Accounts(groups: groups, accounts: rows, add: add),
+                : Accounts(
+                    db: db,
+                    refresh: reload,
+                    groups: groups,
+                    accounts: rows,
+                    add: add,
+                  ),
           ),
           if (ready)
             SizedBox(

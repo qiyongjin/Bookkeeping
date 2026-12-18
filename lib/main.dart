@@ -245,6 +245,8 @@ class _HomeState extends State<Home> {
             1 => Reports(db: db!, year: month.year, revision: request),
             3 => Templates(rows: templates, edit: editTemplate, record: entry),
             4 => Accounts(
+              db: db!,
+              refresh: refresh,
               groups: groups,
               accounts: accounts,
               add: addAccount,
