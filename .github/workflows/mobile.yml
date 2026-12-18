@@ -19,7 +19,7 @@ jobs:
         if: runner.os == 'Linux'
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Flutter
         run: |
           git clone --quiet --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
