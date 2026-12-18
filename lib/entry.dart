@@ -400,7 +400,9 @@ class _EntryPageState extends State<EntryPage> with Saving {
     VoidCallback onTap,
   ) => ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 15),
-    leading: Icon(icon, size: 19, color: muted),
+    leading: title == '分类' && d.selected != null
+        ? categoryBadge(categoryKey(d.selected!), size: 20, plain: true)
+        : Icon(icon, size: 19, color: muted),
     minLeadingWidth: 20,
     horizontalTitleGap: 10,
     title: Row(

@@ -177,7 +177,7 @@ class _PickerState extends State<_Picker> {
               padding: const EdgeInsets.all(2),
               child: tap(
                 Container(
-                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  padding: const EdgeInsets.symmetric(vertical: 7),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     color: same(r, widget.selected) ? bg : paper,
@@ -187,11 +187,7 @@ class _PickerState extends State<_Picker> {
                   ),
                   child: Column(
                     children: [
-                      glyph(
-                        r['icon'] as String,
-                        21,
-                        same(r, widget.selected) ? action : ink,
-                      ),
+                      categoryBadge(categoryKey(r), size: 26, plain: true),
                       gap(5),
                       label(
                         (r['child'] == '' ? r['parent'] : r['child']) as String,

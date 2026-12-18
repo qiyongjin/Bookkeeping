@@ -443,7 +443,7 @@ class _HomeState extends State<Home> {
             ? '+'
             : '−'}${money(r['amount'] as int)}';
     return ListTile(
-      leading: badge(r['icon'] as String),
+      leading: categoryBadge(categoryKey(r)),
       title: label(
         (r['child'] == '' ? r['parent'] : r['child']) as String,
         bold: true,

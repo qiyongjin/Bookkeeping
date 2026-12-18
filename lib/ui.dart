@@ -4,6 +4,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'theme.dart';
 
+export 'category_icons.dart';
+
 const ink = LedgerColors.ink,
     muted = LedgerColors.muted,
     blue = LedgerColors.blue,
@@ -13,19 +15,6 @@ const ink = LedgerColors.ink,
     blush = LedgerColors.blush,
     paper = LedgerColors.paper,
     bg = LedgerColors.bg;
-
-const categoryIcons = [
-  'coffee',
-  'shoppingbag',
-  'heart',
-  'truck',
-  'home',
-  'gift',
-  'music',
-  'briefcase',
-  'creditcard',
-  'layers',
-];
 
 Widget glyph(String name, [double size = 21, Color color = ink]) {
   final variant = switch (size.toInt()) {

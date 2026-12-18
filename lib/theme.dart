@@ -57,3 +57,19 @@ ThemeData ledgerTheme() => ThemeData(
     ),
   ),
 );
+
+enum CategoryTone {
+  orange(Color(0xFFC45318)),
+  blue(Color(0xFF2265CE)),
+  rose(Color(0xFFB73577)),
+  teal(Color(0xFF087D83)),
+  violet(Color(0xFF7045C3)),
+  green(Color(0xFF12815A)),
+  amber(Color(0xFFAC670A)),
+  red(Color(0xFFCC3D4E)),
+  slate(Color(0xFF556782)),
+  brown(Color(0xFF925333));
+
+  const CategoryTone(this.color);
+  final Color color;
+}

@@ -84,6 +84,14 @@ void main() {
       expect(report.parts[1][key], 12500);
       expect(report.csv(2026), contains('125.00'));
     }
+    expect(ReportData(rows, 0).icons[(0, '餐饮')], 'fork-knife');
+    expect(ReportData(rows, 1).icons[(0, '餐饮 / 午餐')], 'bowl-food');
+    await db.insert('categories', {
+      'income': 0,
+      'parent': '运动',
+      'child': '',
+      'icon': 'ph:barbell',
+    });
     final bytes = await exportBook(db);
     await recordEntry(db, {...fields, 'amount': 0}, flow: '余额');
     expect((await balances(db)).first['balance'], 0);
@@ -93,6 +101,11 @@ void main() {
     await restoreBook(db, readBook(bytes));
     expect((await balances(db)).first['balance'], 8000);
     expect((await db.query('receipts')).first['photo'], 'YWJj');
+    final saved = await db.query('categories', where: "parent='运动'");
+    expect(saved.single['icon'], 'ph:barbell');
+    final invalid = readBook(bytes);
+    invalid['categories']!.first['icon'] = 'ph:../bad';
+    await expectLater(restoreBook(db, invalid), throwsFormatException);
     await restoreBook(db, readBook(old));
     expect((await balances(db)).first['balance'], -2500);
     expect(await db.query('entry_info'), isEmpty);

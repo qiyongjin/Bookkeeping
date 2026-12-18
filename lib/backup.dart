@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:sqflite/sqflite.dart';
 
+import 'category_icons.dart';
 import 'ledger.dart';
 import 'schedule.dart';
 
@@ -49,7 +50,7 @@ void _validate(RowData row) {
   for (final key in ['name', 'kind', 'bucket', 'title', 'parent']) {
     if (row.containsKey(key)) _check((row[key] as String).trim().isNotEmpty);
   }
-  if (row.containsKey('icon')) _check(defaults.any((d) => d.$2 == row['icon']));
+  if (row.containsKey('icon')) _check(validCategoryIcon(row['icon']));
   if (row.containsKey('income')) {
     _check(row['income'] == 0 || row['income'] == 1);
   }

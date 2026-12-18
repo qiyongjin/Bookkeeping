@@ -15,7 +15,7 @@ class ReportData {
   final totals = [0, 0];
   final int dimension;
   final parts = [<String, int>{}, <String, int>{}];
-  final icons = <String, String>{};
+  final icons = <(int, String), String>{};
   ReportData(this.rows, this.dimension) {
     for (final r in rows) {
       if (r['flow'] != '收支') continue;
@@ -28,9 +28,11 @@ class ReportData {
         _ => r[dimensions.keys.elementAt(dimension - 3)] as String? ?? '未填写',
       };
       parts[side].update(name, (n) => n + amount, ifAbsent: () => amount);
-      icons[name] = dimension < 2
-          ? r['icon'] as String
-          : ['creditcard', 'heart', 'layers', 'shoppingbag'][dimension - 2];
+      icons[(side, name)] = switch (dimension) {
+        0 => categoryKey({'parent': name, 'icon': r['parentIcon']}),
+        1 => categoryKey(r),
+        _ => ['creditcard', 'heart', 'layers', 'shoppingbag'][dimension - 2],
+      };
     }
   }
   List<MapEntry<String, int>> ranking(int side) =>
@@ -146,7 +148,10 @@ class _ReportsState extends State<Reports> {
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
                 children: [
-                  badge(data.icons[item.key]!, size: 32),
+                  if (dimension < 2)
+                    categoryBadge(data.icons[(side, item.key)]!, size: 32)
+                  else
+                    badge(data.icons[(side, item.key)]!, size: 32),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

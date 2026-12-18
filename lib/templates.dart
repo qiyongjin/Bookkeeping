@@ -81,7 +81,7 @@ class Templates extends StatelessWidget {
               for (final row in rows)
                 ListTile(
                   minTileHeight: 76,
-                  leading: badge(row['icon'] as String),
+                  leading: categoryBadge(categoryKey(row)),
                   title: label(row['title'] as String, bold: true, lines: 1),
                   subtitle: label(
                     row['due'] == null
@@ -208,7 +208,12 @@ class _TemplatePageState extends State<TemplatePage> with Saving {
             children: [
               Row(
                 children: [
-                  badge(d.selected?['icon'] as String? ?? 'coffee', size: 46),
+                  categoryBadge(
+                    d.selected == null
+                        ? 'squares-four'
+                        : categoryKey(d.selected!),
+                    size: 46,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: label(
@@ -408,7 +413,9 @@ class _SchedulePageState extends State<SchedulePage> {
       [
         panel(
           ListTile(
-            leading: badge(d.selected?['icon'] as String? ?? 'clock'),
+            leading: d.selected == null
+                ? badge('clock')
+                : categoryBadge(categoryKey(d.selected!)),
             title: label(
               widget.title.isEmpty ? '支出模板' : widget.title,
               bold: true,

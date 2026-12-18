@@ -65,7 +65,17 @@ void main() {
     await tap('＋  添加二级分类');
     await tester.enterText(find.byType(TextFormField).first, '下午茶');
     await settle();
+    expect(find.text('按名称匹配'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('购物').last);
+    await settle();
+    await tester.tap(find.text('恢复自动'));
+    await settle();
+    expect(find.text('按名称匹配'), findsOneWidget);
     await tap('保存分类');
+    final tea = await tester.runAsync(
+      () => db.query('categories', where: "child='下午茶'"),
+    );
+    expect(tea!.single['icon'], 'ph:coffee');
     expect(find.text('下午茶'), findsOneWidget);
     await hit(find.byTooltip('删除下午茶'));
     await tap('删除');

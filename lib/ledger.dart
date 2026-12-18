@@ -159,10 +159,11 @@ Future<List<RowData>> transactions(
 ) => db.rawQuery(
   """
  SELECT e.*,coalesce(i.flow,'收支') flow,i.target,i.members,i.projects,i.merchants,
- a.name accountName,a.bucket,t.name targetName,r.entry receipt
+ a.name accountName,a.bucket,t.name targetName,r.entry receipt,root.icon parentIcon
  FROM entries e JOIN accounts a ON a.id=e.account
  LEFT JOIN entry_info i ON e.id=i.entry LEFT JOIN accounts t ON i.target=t.id
  LEFT JOIN receipts r ON e.id=r.entry
+ LEFT JOIN categories root ON root.income=e.income AND root.parent=e.parent AND root.child=''
  WHERE e.at>=? AND e.at<? ORDER BY e.at DESC,e.id DESC
  """,
   [from.toIso8601String(), until.toIso8601String()],

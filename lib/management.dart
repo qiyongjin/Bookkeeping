@@ -84,21 +84,19 @@ class _CategoriesState extends State<Categories> {
 
   Widget category(RowData r, Iterable<RowData> rows, bool active) {
     final p = r['parent'] as String;
-    final children = rows
-        .where((v) => v['parent'] == p && v['child'] != '')
-        .map((e) => e['child'] as String);
+    final children = rows.where((v) => v['parent'] == p && v['child'] != '');
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: panel(
         Column(
           children: [
             ListTile(
-              leading: badge(r['icon'] as String),
+              leading: categoryBadge(categoryKey(r)),
               title: label(p, bold: true, lines: 1),
               subtitle: label(
                 active || children.isEmpty
                     ? '${children.length} 个二级分类'
-                    : children.join('、'),
+                    : children.map((e) => e['child']).join('、'),
                 size: 12,
                 color: muted,
                 lines: 1,
@@ -137,10 +135,22 @@ class _CategoriesState extends State<Categories> {
                               ),
                               child: Row(
                                 children: [
-                                  Expanded(child: label(child, lines: 1)),
+                                  categoryBadge(
+                                    categoryKey(child),
+                                    plain: true,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: label(
+                                      child['child'] as String,
+                                      lines: 1,
+                                    ),
+                                  ),
                                   IconButton(
-                                    tooltip: '删除$child',
-                                    onPressed: () => remove(p, child),
+                                    tooltip: '删除${child['child']}',
+                                    onPressed: () =>
+                                        remove(p, child['child'] as String),
                                     icon: glyph('close', 15, muted),
                                   ),
                                 ],
@@ -180,7 +190,24 @@ class NewCategory extends StatefulWidget {
 class _NewCategoryState extends State<NewCategory> with Saving {
   late int income = widget.income;
   late String parent = widget.parent;
-  String name = '', icon = 'coffee';
+  String name = '';
+  String? manual;
+  String get icon {
+    if (manual != null) return manual!;
+    final root = widget.rows
+        .where(
+          (r) =>
+              r['income'] == income &&
+              r['parent'] == parent &&
+              r['child'] == '',
+        )
+        .firstOrNull;
+    return suggestCategoryIcon(
+      name,
+      fallback: root == null ? null : categoryKey(root),
+    );
+  }
+
   Future<void> pickParent() async {
     final options = {
       for (final r in widget.rows)
@@ -193,85 +220,99 @@ class _NewCategoryState extends State<NewCategory> with Saving {
   }
 
   @override
-  Widget build(BuildContext context) => page(
-    context,
-    '添加分类',
-    [
-      segment(
-        ['支出', '收入'],
-        income,
-        (i) => setState(() {
-          income = i;
-          parent = '';
-        }),
-      ),
-      gap(24),
-      Center(child: badge(icon, size: 84)),
-      gap(),
-      Center(
-        child: label(
-          [
-            if (parent.isNotEmpty) parent,
-            name.isEmpty ? '新分类' : name,
-          ].join(' / '),
-          size: 18,
-          bold: true,
+  Widget build(BuildContext context) {
+    final icon = this.icon;
+    return page(
+      context,
+      '添加分类',
+      [
+        segment(
+          ['支出', '收入'],
+          income,
+          (i) => setState(() {
+            income = i;
+            parent = '';
+          }),
         ),
-      ),
-      gap(26),
-      panel(
-        Column(
+        gap(24),
+        Center(child: categoryBadge(icon, size: 84)),
+        gap(),
+        Center(
+          child: label(
+            [
+              if (parent.isNotEmpty) parent,
+              name.isEmpty ? '新分类' : name,
+            ].join(' / '),
+            size: 18,
+            bold: true,
+          ),
+        ),
+        gap(26),
+        panel(
+          Column(
+            children: [
+              line('分类层级', parent.isEmpty ? '一级分类' : '二级分类', () async {
+                final depth = await choose(context, '分类层级', {
+                  1: '一级分类',
+                  2: '二级分类',
+                });
+                if (!mounted) return;
+                if (depth == 1) setState(() => parent = '');
+                if (depth == 2) pickParent();
+              }),
+              if (parent.isNotEmpty) line('所属分类', parent, pickParent),
+              field('分类名称', (v) => setState(() => name = v.trim())),
+            ],
+          ),
+        ),
+        section(
+          '分类图标',
+          TextButton(
+            onPressed: manual == null
+                ? null
+                : () => setState(() => manual = null),
+            child: manual == null
+                ? label('按名称匹配', size: 13, color: muted)
+                : const Text('恢复自动'),
+          ),
+        ),
+        Wrap(
+          runSpacing: 10,
           children: [
-            line('分类层级', parent.isEmpty ? '一级分类' : '二级分类', () async {
-              final depth = await choose(context, '分类层级', {
-                1: '一级分类',
-                2: '二级分类',
-              });
-              if (!mounted) return;
-              if (depth == 1) setState(() => parent = '');
-              if (depth == 2) pickParent();
-            }),
-            if (parent.isNotEmpty) line('所属分类', parent, pickParent),
-            field('分类名称', (v) => setState(() => name = v.trim())),
-          ],
-        ),
-      ),
-      section('分类图标'),
-      Wrap(
-        runSpacing: 10,
-        children: [
-          for (final k in categoryIcons)
-            FractionallySizedBox(
-              widthFactor: .2,
-              child: Center(
-                child: Semantics(
-                  label: k,
-                  child: tap(
-                    badge(k, plain: k != icon, selected: k == icon, size: 48),
-                    () => setState(() => icon = k),
+            for (final k in categoryIcons.keys)
+              FractionallySizedBox(
+                widthFactor: .2,
+                child: Center(
+                  child: Semantics(
+                    label: categoryIcons[k]!.$2.split(' ').first,
+                    selected: k == icon,
+                    child: tap(
+                      categoryBadge(k, selected: k == icon, size: 48),
+                      () => setState(() => manual = k),
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
+      ],
+      save: button(
+        '保存分类',
+        saving
+            ? null
+            : name.isEmpty
+            ? () => message(context, '请输入分类名称')
+            : () => save(() async {
+                await widget.db.insert('categories', {
+                  'income': income,
+                  'parent': parent.isEmpty ? name : parent,
+                  'child': parent.isEmpty ? '' : name,
+                  'icon': 'ph:$icon',
+                });
+              }),
       ),
-    ],
-    save: button(
-      '保存分类',
-      saving
-          ? null
-          : name.isEmpty
-          ? () => message(context, '请输入分类名称')
-          : () => save(() async {
-              await widget.db.insert('categories', {
-                'income': income,
-                'parent': parent.isEmpty ? name : parent,
-                'child': parent.isEmpty ? '' : name,
-                'icon': icon,
-              });
-            }),
-    ),
-  );
+    );
+  }
 }
 
 class Accounts extends StatelessWidget {
