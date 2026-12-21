@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
+import 'theme.dart';
 import 'ui.dart';
 
 /// 旧账本仍在 qingji.db。目录只记录名称和设置，其他账本各用一个文件。
@@ -13,7 +14,13 @@ class BookShelf {
   Future<void> init() async {
     await root.execute('''CREATE TABLE IF NOT EXISTS local_books(
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
-      budget INTEGER, last_entry TEXT)''');
+      budget INTEGER, last_entry TEXT, joined INTEGER NOT NULL DEFAULT 0)''');
+    final columns = await root.rawQuery('PRAGMA table_info(local_books)');
+    if (!columns.any((c) => c['name'] == 'joined')) {
+      await root.execute(
+        'ALTER TABLE local_books ADD COLUMN joined INTEGER NOT NULL DEFAULT 0',
+      );
+    }
     await root.insert('local_books', {
       'id': 0,
       'name': '总资产',
@@ -149,21 +156,44 @@ class _BooksPageState extends State<BooksPage> {
   String query = '';
   int index = 0;
   Future<void> menu(RowData book) async {
+    final joined = book['joined'] == 1;
     final action = await choose(context, book['name'] as String, {
       0: '查看账本',
       1: '账本流水',
       2: '账户管理',
+      3: joined ? '标为「我创建」' : '标为「我参与」',
     });
-    if (action != null && mounted) {
-      await widget.enter(book['id'] as int, action);
+    if (action == null || !mounted) return;
+    final id = book['id'] as int;
+    if (action != 3) {
+      await widget.enter(id, action);
+      return;
+    }
+    try {
+      await widget.shelf.update(id, {'joined': joined ? 0 : 1});
+      if (mounted) setState(() {});
+    } on DatabaseException {
+      if (mounted) message(context, '账本归类失败，请重试');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final items = widget.shelf.books.where(
+    final books = widget.shelf.books.where(
+      (b) => switch (index) {
+        1 => b['joined'] != 1,
+        2 => b['joined'] == 1,
+        _ => true,
+      },
+    );
+    final items = books.where(
       (b) => (b['name'] as String).toLowerCase().contains(query),
     );
+    final emptyText = books.isNotEmpty
+        ? '没有匹配的账本'
+        : index == 2
+        ? '暂未参与其他账本'
+        : '暂无我创建的账本';
     return Column(
       children: [
         Row(
@@ -229,13 +259,14 @@ class _BooksPageState extends State<BooksPage> {
                 gap(18),
                 Center(child: label('下拉刷新全部账本', color: muted, size: 12)),
                 gap(18),
-                if (index == 2 || items.isEmpty)
+                if (items.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Center(
                       child: label(
-                        index == 2 ? '暂未参与其他账本' : '没有匹配的账本',
-                        color: muted,
+                        emptyText,
+                        color: LedgerColors.emptyText,
+                        size: 14,
                       ),
                     ),
                   )
@@ -309,7 +340,7 @@ class _BooksPageState extends State<BooksPage> {
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 5),
         child: label(
-          '${recent ? '近 7 天记账   ' : ''}我创建   |   1 人',
+          '${recent ? '近 7 天记账   ' : ''}${b['joined'] == 1 ? '我参与' : '我创建'}   |   1 人',
           color: muted,
           size: 12,
         ),

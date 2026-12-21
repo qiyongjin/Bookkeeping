@@ -15,6 +15,7 @@ abstract final class LedgerColors {
 
   static const ink = Color(0xFF17223E);
   static const muted = Color(0xFF5C6884);
+  static const emptyText = Color(0xFF6E737D);
   static const paper = Color(0xFFFFFFFF);
   static const bg = Color(0xFFF6F7FC);
   static const line = Color(0xFFE6EAF3);

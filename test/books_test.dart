@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:bookkeeping/books.dart';
 import 'package:bookkeeping/ledger.dart';
 import 'package:bookkeeping/main.dart';
+import 'package:bookkeeping/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -10,6 +11,78 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'edit_entry_test.dart' show memoryBook, lunch, now;
 
 void main() {
+  testWidgets('旧账本归类、原位筛选、搜索及恢复', (tester) async {
+    final db = (await tester.runAsync(memoryBook))!;
+    addTearDown(db.close);
+    final shelf = BookShelf(db);
+    await tester.runAsync(() async {
+      await db.execute(
+        'CREATE TABLE local_books(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, budget INTEGER, last_entry TEXT)',
+      );
+      await db.insert('local_books', {'id': 0, 'name': '总资产', 'budget': 8200});
+      await shelf.init();
+      await shelf.create('旅行');
+    });
+    int? opened;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BooksPage(
+            shelf: shelf,
+            activeId: 0,
+            enter: (id, page) async {
+              opened = id;
+            },
+            refresh: () async {},
+            create: () async {},
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Finder f) async {
+      await tester.tap(f.hitTestable().last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('我参与'));
+    final empty = find.text('暂未参与其他账本');
+    expect(tester.widget<Text>(empty).style?.color, LedgerColors.emptyText);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('全部').hitTestable(), findsOneWidget);
+    expect(find.text('总资产'), findsNothing);
+    await tap(find.text('我创建'));
+    expect(find.text('总资产'), findsOneWidget);
+    await tap(find.byTooltip('账本管理'));
+    await tap(find.text('标为「我参与」'));
+    await tester.runAsync(() async {
+      final reloaded = BookShelf(db);
+      await reloaded.init();
+      expect(reloaded.books.first['budget'], 8200);
+      expect(reloaded.books.last['joined'], 1);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('旅行'), findsNothing);
+    await tap(find.text('我参与'));
+    expect(find.text('旅行'), findsOneWidget);
+    expect(find.text('总资产'), findsNothing);
+    expect(empty, findsNothing);
+    await tap(find.text('旅行'));
+    expect(opened, shelf.books.last['id']);
+    await tester.enterText(find.byType(TextField), '总');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的账本'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    await tap(find.byTooltip('账本管理'));
+    await tap(find.text('标为「我创建」'));
+    await tester.runAsync(shelf.read);
+    await tester.pumpAndSettle();
+    expect(empty, findsOneWidget);
+    await tap(find.text('全部'));
+    expect(find.text('总资产'), findsOneWidget);
+    expect(find.text('旅行'), findsOneWidget);
+  });
+
   test('重启后账本、预算与流水独立，跨账本报表不重复统计转账', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfiNoIsolate;
