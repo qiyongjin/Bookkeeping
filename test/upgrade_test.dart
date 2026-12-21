@@ -1,3 +1,5 @@
+import 'package:bookkeeping/photos.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -135,7 +137,9 @@ void main() {
     expect(await db.query('entry_info'), isEmpty);
     await restoreBook(db, readBook(bytes));
     expect((await balances(db)).first['balance'], 8000);
-    expect((await db.query('receipts')).first['photo'], 'YWJj');
+    final reference = (await db.query('receipts')).single['photo'] as String;
+    expect(reference, endsWith('.img'));
+    expect(await photoData(db, reference), 'YWJj');
     final saved = await db.query('categories', where: "parent='运动'");
     expect(saved.single['icon'], 'ph:barbell');
     final invalid = readBook(bytes);

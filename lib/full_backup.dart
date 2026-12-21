@@ -1,69 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
-import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'backup.dart';
+import 'backup_stream.dart';
 import 'books.dart';
 import 'ledger.dart';
-
-// v1: QINGJI + 版本、16 字节盐、随机 nonce、密文和认证标签。
-const fullBackupLimit = 64 * 1024 * 1024;
-const _expandedLimit = 512 * 1024 * 1024;
-final _magic = ascii.encode('QINGJI\x01');
-Uint8List _random(int size) {
-  final rng = Random.secure();
-  return Uint8List.fromList(List.generate(size, (_) => rng.nextInt(256)));
-}
-
-class BadPassword implements Exception {}
-
-class BackupTooLarge implements Exception {}
-
-Future<Uint8List> _crypt(
-  Uint8List input,
-  String password, {
-  required bool seal,
-}) async {
-  final cipher = AesGcm.with256bits();
-  final start = _magic.length + 16;
-  final salt = seal
-      ? _random(16)
-      : Uint8List.sublistView(input, _magic.length, start);
-  final key = await Pbkdf2.hmacSha256(
-    iterations: 600000,
-    bits: 256,
-  ).deriveKeyFromPassword(password: password, nonce: salt);
-  try {
-    if (seal) {
-      final box = await cipher.encrypt(input, secretKey: key, aad: _magic);
-      return (BytesBuilder(copy: false)
-            ..add(_magic)
-            ..add(salt)
-            ..add(box.concatenation()))
-          .takeBytes();
-    }
-    final box = SecretBox.fromConcatenation(
-      Uint8List.sublistView(input, start),
-      nonceLength: cipher.nonceLength,
-      macLength: cipher.macAlgorithm.macLength,
-    );
-    final clear = await cipher.decrypt(box, secretKey: key, aad: _magic);
-    return clear is Uint8List ? clear : Uint8List.fromList(clear);
-  } on SecretBoxAuthenticationError {
-    throw BadPassword();
-  } finally {
-    key.destroy();
-  }
-}
-
-Future<Uint8List> _worker(Uint8List bytes, String password, bool seal) =>
-    Isolate.run(() => _crypt(bytes, password, seal: seal));
+import 'photos.dart';
 
 RowData _metadata(RowData b) => {
   for (final k in ['id', 'name', 'budget', 'joined']) k: b[k],
@@ -71,18 +16,37 @@ RowData _metadata(RowData b) => {
 Uint8List _line(Object value) => utf8.encode('${jsonEncode(value)}\n');
 
 // 每次只从 SQLite 读取一批，图片单独读取，避免整本账同时展开。
-Stream<List<int>> _snapshot(BookShelf shelf, int active) async* {
+Stream<List<int>> _snapshot(
+  BookShelf shelf,
+  int active,
+  BackupProgress tracker,
+) async* {
   final books = shelf.books;
+  // 图片远大于常规流水，进度按处理工作量估算。
+  const photoWeight = 1000;
+  int total = 0, photos = 0, done = 0, images = 0, index = 0;
+  for (final book in books) {
+    tracker.check();
+    final db = await shelf.store(book['id'] as int);
+    final fields = [
+      for (final t in backupTables) '(SELECT count(*) FROM $t) AS $t',
+    ].join(',');
+    final counts = (await db.rawQuery('SELECT $fields')).single;
+    total += counts.values.cast<int>().reduce((a, b) => a + b);
+    photos += counts['receipts'] as int;
+  }
   yield _line({
     'schema': ledgerVersion,
     'active': active,
     'books': books.map(_metadata).toList(),
   });
   for (final b in books) {
+    index++;
     final db = await shelf.store(b['id'] as int);
     for (final table in backupTables) {
       int? cursor;
       while (true) {
+        tracker.check();
         final rows = await db.query(
           table,
           columns: ['rowid AS _cursor', '*'],
@@ -93,10 +57,21 @@ Stream<List<int>> _snapshot(BookShelf shelf, int active) async* {
         );
         if (rows.isEmpty) break;
         cursor = rows.last['_cursor'] as int;
+        done += rows.length;
+        if (table == 'receipts') images += rows.length;
+        tracker.update(
+          (done + images * photoWeight) / (total + photos * photoWeight) * 0.99,
+          '账本  $index / ${books.length}        图片  $images / $photos',
+        );
         yield _line([
           table,
           [
-            for (final row in rows) {...row}..remove('_cursor'),
+            for (final row in rows)
+              {
+                ...row,
+                if (table == 'receipts')
+                  'photo': await photoData(db, row['photo'] as String),
+              }..remove('_cursor'),
           ],
         ]);
       }
@@ -105,37 +80,14 @@ Stream<List<int>> _snapshot(BookShelf shelf, int active) async* {
   }
 }
 
-Stream<List<int>> _bounded(Stream<List<int>> input) async* {
-  int size = 0;
-  await for (final bytes in input) {
-    size += bytes.length;
-    if (size > _expandedLimit) throw BackupTooLarge();
-    yield bytes;
-  }
-}
-
-Future<Uint8List> exportAll(
+Stream<Uint8List> exportAll(
   BookShelf shelf,
   int active,
-  String password,
-) async {
-  if (password.trim().runes.length < 8) throw const FormatException('密码至少 8 位');
-  final bytes = BytesBuilder(copy: false);
-  await for (final chunk in gzip.encoder.bind(
-    _bounded(_snapshot(shelf, active)),
-  )) {
-    if (bytes.length + chunk.length + 51 > fullBackupLimit) {
-      throw BackupTooLarge();
-    }
-    bytes.add(chunk);
-  }
-  return _worker(bytes.takeBytes(), password, true);
-}
-
-Stream<List<int>> _blocks(Uint8List buffer) async* {
-  for (int i = 0; i < buffer.length; i += 16384) {
-    yield Uint8List.sublistView(buffer, i, min(i + 16384, buffer.length));
-  }
+  String password, {
+  BackupProgress? progress,
+}) {
+  final tracker = progress ?? BackupProgress();
+  return sealBackup(_snapshot(shelf, active, tracker), password, tracker);
 }
 
 Future<void> _removeStores(List<RowData> books) async {
@@ -144,6 +96,7 @@ Future<void> _removeStores(List<RowData> books) async {
     if (name == null) continue;
     try {
       await deleteDatabase(name);
+      await deletePhotoFolder(name);
     } on Exception {
       // 清理旧文件失败也不能回滚已提交的目录。
     }
@@ -184,6 +137,9 @@ class PreparedBackup {
       // 目录已提交，旧库关闭失败不影响新账本。
     }
     await _removeStores(old);
+    if (old.any((b) => BookShelf.storagePath(b) == null)) {
+      await cleanPhotos(shelf.root);
+    }
   }
 }
 
@@ -191,16 +147,14 @@ void _check(bool ok) {
   if (!ok) throw const FormatException('备份内容无效');
 }
 
-Future<PreparedBackup> prepareBackup(Uint8List file, String password) async {
-  if (file.length > fullBackupLimit) throw BackupTooLarge();
-  _check(
-    file.length > 51 &&
-        ascii.decode(file.sublist(0, _magic.length)) == 'QINGJI\x01',
-  );
-  final bytes = await _worker(file, password, false);
-  final lines = _bounded(gzip.decoder.bind(_blocks(bytes)))
-      .transform(utf8.decoder)
-      .transform(const LineSplitter());
+Future<PreparedBackup> prepareBackup(
+  Stream<List<int>> file,
+  String password, {
+  int? length,
+  BackupProgress? progress,
+}) async {
+  final tracker = progress ?? BackupProgress();
+  final lines = openBackup(file, password, tracker, length);
   final input = StreamIterator(lines);
   PreparedBackup? prepared;
   try {
@@ -208,7 +162,7 @@ Future<PreparedBackup> prepareBackup(Uint8List file, String password) async {
     final header = jsonDecode(input.current) as RowData;
     _check(header['schema'] == ledgerVersion);
     final active = header['active'] as int;
-    final generation = _random(16)
+    final generation = randomBytes(16)
         .map((x) => x.toRadixString(16).padLeft(2, '0'))
         .join();
     final ids = <int>{}, names = <String>{};
@@ -230,6 +184,7 @@ Future<PreparedBackup> prepareBackup(Uint8List file, String password) async {
     prepared = PreparedBackup._(books, active);
     Stream<List<RowData>> chunks(String table) async* {
       while (await input.moveNext()) {
+        tracker.check();
         final part = jsonDecode(input.current) as List;
         _check(part.length == 2 && part.first == table);
         final rows = (part.last as List).cast<RowData>();
@@ -254,6 +209,7 @@ Future<PreparedBackup> prepareBackup(Uint8List file, String password) async {
       }
     }
     _check(!await input.moveNext());
+    tracker.update(1, '全部数据已验证');
     return prepared;
   } catch (_) {
     await prepared?.discard();

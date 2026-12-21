@@ -1,3 +1,5 @@
+import 'photos.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -22,7 +24,13 @@ const backupLimit = 20 * 1024 * 1024;
 Future<Uint8List> exportBook(Database db) => db.transaction((tx) async {
   final data = <String, Object>{'qingji': 3};
   for (final table in backupTables) {
-    data[table] = await tx.query(table, orderBy: 'rowid');
+    final rows = await tx.query(table, orderBy: 'rowid');
+    data[table] = table != 'receipts'
+        ? rows
+        : [
+            for (final row in rows)
+              {...row, 'photo': await photoData(tx, row['photo'] as String)},
+          ];
   }
   final bytes = utf8.encode(jsonEncode(data));
   if (bytes.length > backupLimit) throw const FormatException();
@@ -93,10 +101,15 @@ void _validate(RowData row) {
 }
 
 // 只写入本地表结构允许的字段，任一步失败则回滚整个账本。
-Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
-    db.transaction(
+Future<void> restoreBook(Database db, Map<String, List<RowData>> book) async {
+  try {
+    await db.transaction(
       (tx) => replaceRows(tx, (table) => Stream.value(book[table]!)),
     );
+  } finally {
+    await cleanPhotos(db);
+  }
+}
 
 Future<void> clearLedger(DatabaseExecutor tx) async {
   for (final table in backupTables.reversed) {
@@ -136,7 +149,12 @@ Future<void> replaceRows(
           _check(col['type'] == 'INTEGER' ? value is int : value is String);
         }
         _validate(row);
-        batch.insert(t, row);
+        batch.insert(
+          t,
+          t == 'receipts'
+              ? {...row, 'photo': await savePhoto(tx, row['photo'] as String)}
+              : row,
+        );
       }
       await batch.commit(noResult: true);
     }

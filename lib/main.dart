@@ -1,3 +1,5 @@
+import 'photos.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -934,12 +936,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
 
   Future<String?> receipt(RowData row) async {
     if (row['receipt'] == null) return null;
-    final photos = await db!.query(
-      'receipts',
-      where: 'entry=?',
-      whereArgs: [row['id']],
-    );
-    return photos.firstOrNull?['photo'] as String?;
+    final value = await receiptName(db!, row['id'] as int);
+    return value == null ? null : await photoData(db!, value);
   }
 
   Future<void> editEntry(RowData row, VoidCallback? onChanged) async {
@@ -969,7 +967,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       return;
     }
     try {
-      await db!.delete('entries', where: 'id=?', whereArgs: [row['id']]);
+      await deleteEntry(db!, row['id'] as int);
       await refresh();
       onChanged?.call();
       if (mounted) message(context, '已删除');

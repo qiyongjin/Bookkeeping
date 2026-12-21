@@ -1,4 +1,9 @@
+import 'package:bookkeeping/photos.dart';
+
 import 'dart:convert';
+
+import 'package:bookkeeping/backup_stream.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -22,6 +27,23 @@ void main() {
       await databaseFactory.setDatabasesPath(old);
       await dir.delete(recursive: true);
     });
+    final legacy = await openLedger('old.db');
+    await recordEntry(legacy, lunch);
+    await legacy.insert('receipts', {'entry': 1, 'photo': 'YWJj'});
+    await legacy.close();
+    final migrated = await openLedger('old.db');
+    final imageName = (await receiptName(migrated, 1))!;
+    expect(imageName, endsWith('.img'));
+    expect(await photoData(migrated, imageName), 'YWJj');
+    await migratePhotos(migrated);
+    expect(await receiptName(migrated, 1), imageName);
+    await recordEntry(migrated, lunch, entryId: 1, photo: 'ZGVm');
+    final second = (await receiptName(migrated, 1))!;
+    expect(await photoData(migrated, second), 'ZGVm');
+    expect(await File('${migrated.path}.images/$imageName').exists(), isFalse);
+    await deleteEntry(migrated, 1);
+    expect(await File('${migrated.path}.images/$second').exists(), isFalse);
+    await migrated.close();
     final root = await openLedger();
     addTearDown(root.close);
     final shelf = BookShelf(root);
@@ -33,28 +55,69 @@ void main() {
     final other = await shelf.store(id);
     await recordEntry(other, {...lunch, 'amount': 4500}, flow: '转账', target: 2);
     const password = 'test-only-示例口令';
-    final bytes = await exportAll(shelf, id, password);
+    final file = File('${dir.path}/all.qingji');
+    final progress = BackupProgress();
+    await exportAll(
+      shelf,
+      id,
+      password,
+      progress: progress,
+    ).cast<List<int>>().pipe(file.openWrite());
+    expect(progress.value, greaterThan(0));
+    final stopExport = BackupProgress();
+    stopExport.addListener(() {
+      if (!stopExport.cancelled) stopExport.cancel();
+    });
+    await expectLater(
+      exportAll(shelf, id, password, progress: stopExport).drain<void>(),
+      throwsA(isA<MigrationCancelled>()),
+    );
+    final stopImport = BackupProgress();
+    stopImport.addListener(() {
+      if (!stopImport.cancelled) stopImport.cancel();
+    });
+    await expectLater(
+      prepareBackup(file.openRead(), password, progress: stopImport),
+      throwsA(isA<MigrationCancelled>()),
+    );
+    expect(await root.query('entries'), hasLength(1));
+    final bytes = await file.readAsBytes();
+    expect(bytes[6], 2);
     expect(utf8.decode(bytes, allowMalformed: true), isNot(contains('旅行计划')));
     await shelf.update(id, {'budget': 45});
     await shelf.create('保留到确认');
     await root.delete('entries');
     await expectLater(
-      prepareBackup(bytes, 'wrong-password'),
+      prepareBackup(file.openRead(), 'wrong-password'),
       throwsA(isA<BadPassword>()),
     );
     final invalid = Uint8List.fromList(bytes);
     invalid[invalid.length - 1] ^= 1;
     await expectLater(
-      prepareBackup(invalid, password),
+      prepareBackup(Stream.value(invalid), password),
       throwsA(isA<BadPassword>()),
     );
-    final cancelled = await prepareBackup(bytes, password);
+    await expectLater(
+      prepareBackup(
+        Stream.value(bytes.sublist(0, bytes.length - 20)),
+        password,
+      ),
+      throwsFormatException,
+    );
+    final cancelled = await prepareBackup(file.openRead(), password);
     expect(cancelled.entries, 2);
     expect(cancelled.photos, 1);
     await cancelled.discard();
     expect(shelf.books, hasLength(3));
     expect(await root.query('entries'), isEmpty);
-    final restored = await prepareBackup(bytes, password);
+    final tracker = BackupProgress();
+    final restored = await prepareBackup(
+      file.openRead(),
+      password,
+      progress: tracker,
+      length: bytes.length,
+    );
+    expect(tracker.value, 1);
     expect(restored.active, id);
     await restored.restore(shelf);
     await restored.discard();
@@ -67,7 +130,9 @@ void main() {
     expect(reopened.books.last['joined'], 1);
     expect(reopened.books.last['budget'], 32100);
     final first = await reopened.store(0);
-    expect((await first.query('receipts')).single['photo'], 'YWJj');
+    final reference = (await first.query('receipts')).single['photo'] as String;
+    expect(reference, endsWith('.img'));
+    expect(await photoData(first, reference), 'YWJj');
     expect((await balances(await reopened.store(id)))[1]['balance'], 4500);
     final single = await exportBook(first);
     await restoreBook(await reopened.store(id), readBook(single));

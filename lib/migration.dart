@@ -1,5 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
+
+import 'package:flutter/services.dart' show MethodChannel;
+
+import 'backup_stream.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -282,6 +286,122 @@ class _Preview extends StatelessWidget {
   );
 }
 
+Future<T> withMigrationProgress<T>(
+  BuildContext context,
+  String action,
+  Future<T> Function(BackupProgress progress) work, {
+  bool committing = false,
+}) async {
+  final p = BackupProgress();
+  if (committing) p.update(1, '已验证全部数据，请稍候。');
+  final navigator = Navigator.of(context);
+  final route = ModalBottomSheetRoute<void>(
+    isScrollControlled: true,
+    isDismissible: false,
+    enableDrag: false,
+    showDragHandle: true,
+    backgroundColor: paper,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+          child: ListenableBuilder(
+            listenable: p,
+            builder: (context, _) {
+              final v = p.value;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: label(
+                          p.cancelled ? '正在取消…' : '正在$action全部账本',
+                          size: 18,
+                          bold: true,
+                        ),
+                      ),
+                      if (v != null)
+                        label(
+                          '${(v * 100).floor()}%',
+                          color: LedgerColors.blue,
+                          size: 18,
+                          bold: true,
+                        ),
+                    ],
+                  ),
+                  gap(28),
+                  LinearProgressIndicator(
+                    value: v,
+                    minHeight: 9,
+                    borderRadius: BorderRadius.circular(6),
+                    backgroundColor: bg,
+                  ),
+                  gap(22),
+                  label(p.detail, size: 14),
+                  if (!committing && v != 1) ...[
+                    gap(32),
+                    button('取消$action', p.cancel),
+                  ],
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+  unawaited(navigator.push(route));
+  try {
+    return await work(p);
+  } finally {
+    if (route.isActive) navigator.removeRoute(route);
+    unawaited(
+      route.completed.then((_) {
+        p.dispose();
+      }),
+    );
+  }
+}
+
+Future<bool> _save(
+  BookShelf shelf,
+  int active,
+  String password,
+  BackupProgress p,
+) async {
+  final name =
+      '轻记-全部账本-${DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '')}.qingji';
+  final stream = exportAll(shelf, active, password, progress: p);
+  if (FilePicker.supportsSaveFileFromStream) {
+    return await FilePicker.saveFileFromStream(
+          fileName: name,
+          mimeType: 'application/octet-stream',
+          data: stream,
+        ) !=
+        null;
+  }
+  if (!Platform.isIOS) throw UnsupportedError('当前系统不支持流式保存');
+  final dir = await Directory.systemTemp.createTemp('qingji_');
+  try {
+    final file = File('${dir.path}/$name');
+    final sink = file.openWrite();
+    try {
+      await sink.addStream(stream);
+    } finally {
+      await sink.close();
+    }
+    p.check();
+    return await const MethodChannel('qingji/files')
+            .invokeMethod<bool>('save', file.path) ??
+        false;
+  } finally {
+    await dir.delete(recursive: true);
+  }
+}
+
 Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
   final name =
       shelf.books.firstWhere((b) => b['id'] == active)['name'] as String;
@@ -292,20 +412,12 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
     if (choice == 0) {
       final password = await _sheet<String>(context, const _Password());
       if (!context.mounted || password == null) return null;
-      final bytes = await _busy(
+      final saved = await withMigrationProgress(
         context,
-        '正在加密全部账本…',
-        () => exportAll(shelf, active, password),
+        '备份',
+        (p) => _save(shelf, active, password, p),
       );
-      if (!context.mounted) return null;
-      final now = DateTime.now();
-      final saved = await FilePicker.saveFile(
-        fileName:
-            '轻记-全部账本-${now.toIso8601String().substring(0, 19).replaceAll(':', '')}.qingji',
-        mimeType: 'application/octet-stream',
-        bytes: bytes,
-      );
-      if (context.mounted && saved != null) message(context, '加密备份已保存');
+      if (context.mounted && saved) message(context, '加密备份已保存');
       return null;
     }
     // 部分手机无法按自定义扩展名筛选，读取后按文件内容验证。
@@ -316,13 +428,15 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
     );
     if (files.isEmpty || !context.mounted) return null;
     final file = files.single;
-    if ((await file.length() ?? 0) > (legacy ? backupLimit : fullBackupLimit)) {
-      throw BackupTooLarge();
-    }
-    final Uint8List bytes = await file.readAsBytes();
+    final length = await file.length();
     if (!context.mounted) return null;
     if (legacy) {
-      final data = readBook(bytes);
+      if ((length ?? 0) > backupLimit) {
+        message(context, '旧版 JSON 限 20 MB');
+        return null;
+      }
+      final data = readBook(await file.readAsBytes());
+      if (!context.mounted) return null;
       if (!await confirm(
             context,
             '导入 ${data["entries"]!.length} 笔账单、${data["accounts"]!.length} 个账户。只替换「$name」，请先备份。',
@@ -348,10 +462,15 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
       );
       if (!context.mounted || password == null) return null;
       try {
-        backup = await _busy(
+        backup = await withMigrationProgress(
           context,
-          '正在验证备份…',
-          () => prepareBackup(bytes, password),
+          '恢复',
+          (p) => prepareBackup(
+            file.readAsByteStream(),
+            password,
+            length: length,
+            progress: p,
+          ),
         );
         break;
       } on BadPassword {
@@ -364,7 +483,12 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
         !context.mounted) {
       return null;
     }
-    await _busy(context, '正在恢复全部账本…', () => data.restore(shelf));
+    await withMigrationProgress(
+      context,
+      '替换',
+      (_) => data.restore(shelf),
+      committing: true,
+    );
     if (context.mounted) {
       message(
         context,
@@ -372,10 +496,10 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
       );
     }
     return data.active;
-  } on BackupTooLarge {
-    if (context.mounted) {
-      message(context, choice == 2 ? '旧版 JSON 限 20 MB' : '备份过大，压缩后限 64 MB');
-    }
+  } on MigrationCancelled {
+    if (context.mounted) message(context, '已取消，原账本未更改');
+  } on FileSystemException {
+    if (context.mounted) message(context, '文件读写失败，请检查可用空间');
   } on DatabaseException {
     if (context.mounted) message(context, '操作失败，请检查备份和可用空间');
   } catch (_) {

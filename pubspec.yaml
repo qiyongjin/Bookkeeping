@@ -1,7 +1,7 @@
 name: bookkeeping
 description: 轻记，本地个人账本
 publish_to: 'none'
-version: 0.2.11+13
+version: 0.2.12+14
 
 environment:
   sdk: ^3.14.3
@@ -15,6 +15,7 @@ dependencies:
   file_picker: ^13.6.3
   image_picker: ^1.2.4
   share_plus: ^13.3.1
+  async: ^2.13.1
   cryptography: ^2.9.0
 
 dev_dependencies:

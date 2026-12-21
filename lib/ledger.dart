@@ -1,3 +1,5 @@
+import 'photos.dart';
+
 import 'package:sqflite/sqflite.dart';
 
 import 'schedule.dart';
@@ -78,6 +80,7 @@ Future<Database> openLedger([String path = 'qingji.db']) async => openDatabase(
   path,
   version: ledgerVersion,
   onUpgrade: upgradeLedger,
+  onOpen: migratePhotos,
   onCreate: createLedger,
   onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
 );
@@ -239,57 +242,71 @@ Future<void> recordEntry(
   int? target,
   Map<String, String> tags = const {},
   String? photo,
-}) => db.transaction((tx) async {
-  if (!flows.contains(flow) ||
-      flow == '转账' && (target == null || target == fields['account'])) {
-    throw const FormatException('请选择不同的转入账户');
+}) async {
+  String? old;
+  String? savedPhoto;
+  try {
+    await db.transaction((tx) async {
+      if (!flows.contains(flow) ||
+          flow == '转账' && (target == null || target == fields['account'])) {
+        throw const FormatException('请选择不同的转入账户');
+      }
+      final row = {...fields};
+      // 编辑余额记录时回填的是带方向的差额，新建时输入实际余额。
+      if (flow == '余额' && entryId == null) {
+        final current =
+            (await balances(tx))
+                    .firstWhere((a) => a['id'] == row['account'])['balance']
+                as int;
+        final delta = (row['amount'] as int) - current;
+        if (delta == 0) throw const FormatException('余额没有变化');
+        row['income'] = delta > 0 ? 1 : 0;
+        row['amount'] = delta.abs();
+      }
+      if (flow == '转账') row['income'] = 0;
+      final int id;
+      if (entryId == null) {
+        id = await tx.insert('entries', row);
+      } else {
+        id = entryId;
+        final saved = await tx.update(
+          'entries',
+          row,
+          where: 'id=?',
+          whereArgs: [id],
+        );
+        if (saved != 1) throw const FormatException('账单已不存在');
+        await tx.delete('entry_info', where: 'entry=?', whereArgs: [id]);
+        old = await receiptName(tx, id);
+        await tx.delete('receipts', where: 'entry=?', whereArgs: [id]);
+      }
+      if (flow != '收支' || tags.isNotEmpty) {
+        final extra = <String, Object?>{
+          'entry': id,
+          'flow': flow,
+          'target': target,
+        };
+        for (final table in dimensions.keys) {
+          final name = tags[table]?.trim() ?? '';
+          if (name.isEmpty) continue;
+          await tx.insert(table, {
+            'name': name,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          extra[table] = name;
+        }
+        await tx.insert('entry_info', extra);
+      }
+      if (photo != null) {
+        savedPhoto = await savePhoto(tx, photo);
+        await tx.insert('receipts', {'entry': id, 'photo': savedPhoto});
+      }
+    });
+  } catch (_) {
+    await removePhoto(db, savedPhoto);
+    rethrow;
   }
-  final row = {...fields};
-  // 编辑余额记录时回填的是带方向的差额，新建时输入实际余额。
-  if (flow == '余额' && entryId == null) {
-    final current =
-        (await balances(tx))
-                .firstWhere((a) => a['id'] == row['account'])['balance']
-            as int;
-    final delta = (row['amount'] as int) - current;
-    if (delta == 0) throw const FormatException('余额没有变化');
-    row['income'] = delta > 0 ? 1 : 0;
-    row['amount'] = delta.abs();
-  }
-  if (flow == '转账') row['income'] = 0;
-  final int id;
-  if (entryId == null) {
-    id = await tx.insert('entries', row);
-  } else {
-    id = entryId;
-    final saved = await tx.update(
-      'entries',
-      row,
-      where: 'id=?',
-      whereArgs: [id],
-    );
-    if (saved != 1) throw const FormatException('账单已不存在');
-    await tx.delete('entry_info', where: 'entry=?', whereArgs: [id]);
-    await tx.delete('receipts', where: 'entry=?', whereArgs: [id]);
-  }
-  if (flow != '收支' || tags.isNotEmpty) {
-    final extra = <String, Object?>{
-      'entry': id,
-      'flow': flow,
-      'target': target,
-    };
-    for (final table in dimensions.keys) {
-      final name = tags[table]?.trim() ?? '';
-      if (name.isEmpty) continue;
-      await tx.insert(table, {
-        'name': name,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
-      extra[table] = name;
-    }
-    await tx.insert('entry_info', extra);
-  }
-  if (photo != null) await tx.insert('receipts', {'entry': id, 'photo': photo});
-});
+  await removePhoto(db, old);
+}
 
 Future<void> deleteAccount(Database db, int id) => db.transaction((tx) async {
   final linked = await tx.rawQuery(
