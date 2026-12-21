@@ -12,14 +12,19 @@ class BookShelf {
   final _stores = <int, Future<Database>>{};
   List<RowData> books = [];
   Future<void> init() async {
-    await root.execute('''CREATE TABLE IF NOT EXISTS local_books(
+    await root.execute(
+      '''CREATE TABLE IF NOT EXISTS local_books(
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
-      budget INTEGER, last_entry TEXT, joined INTEGER NOT NULL DEFAULT 0)''');
+      budget INTEGER, last_entry TEXT, joined INTEGER NOT NULL DEFAULT 0, storage TEXT)''',
+    );
     final columns = await root.rawQuery('PRAGMA table_info(local_books)');
     if (!columns.any((c) => c['name'] == 'joined')) {
       await root.execute(
         'ALTER TABLE local_books ADD COLUMN joined INTEGER NOT NULL DEFAULT 0',
       );
+    }
+    if (!columns.any((c) => c['name'] == 'storage')) {
+      await root.execute('ALTER TABLE local_books ADD COLUMN storage TEXT');
     }
     await root.insert('local_books', {
       'id': 0,
@@ -33,23 +38,37 @@ class BookShelf {
   }
 
   Future<Database> store(int id) async {
-    if (id == 0) return root;
-    if (!books.any((b) => b['id'] == id)) throw const FormatException('账本不存在');
+    final book = books.where((b) => b['id'] == id).firstOrNull;
+    if (book == null) throw const FormatException('账本不存在');
+    final path = storagePath(book);
+    if (path == null) return root;
     try {
-      return await _stores.putIfAbsent(
-        id,
-        () => openLedger('qingji_book_$id.db'),
-      );
+      return await _stores.putIfAbsent(id, () async {
+        if (book['storage'] != null && !await databaseExists(path)) {
+          throw const FormatException('找不到账本文件');
+        }
+        return openLedger(path);
+      });
     } catch (_) {
       _stores.remove(id);
       rethrow;
     }
   }
 
-  Future<void> close() async {
-    for (final pending in _stores.values) {
-      await (await pending).close();
+  static String? storagePath(RowData book) {
+    final id = book['id'] as int;
+    final storage = book['storage'] as String?;
+    if (storage == null) return id == 0 ? null : 'qingji_book_$id.db';
+    if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(storage)) {
+      throw const FormatException('账本路径异常');
     }
+    return 'qingji_${storage}_$id.db';
+  }
+
+  Future<void> close() async {
+    final stores = _stores.values.toList();
+    _stores.clear();
+    await Future.wait(stores.map((db) async => (await db).close()));
   }
 
   Future<int> create(String input) async {

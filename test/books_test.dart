@@ -214,11 +214,18 @@ void main() {
     expect(find.text('一级分类'), findsOneWidget);
     await tap(find.byTooltip('收起'));
     await tap(find.text('本地迁移'));
-    for (final label in ['旅行 · 备份文件未加密', '导出备份', '导入轻记备份']) {
+    for (final label in ['只替换「旅行」', '备份全部账本', '恢复全部账本', '导入旧版 JSON']) {
       expect(find.text(label), findsOneWidget);
     }
+    await tap(find.text('备份全部账本'));
+    await tester.enterText(find.byType(TextField).first, '1234');
+    await tap(find.text('加密并保存'));
+    expect(find.text('密码至少 8 位'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'test-only-1234');
+    await tap(find.text('加密并保存'));
+    expect(find.text('两次密码不一致'), findsOneWidget);
     await tap(find.text('关闭'));
-    expect(find.text('导出备份'), findsNothing);
+    expect(find.text('设置备份密码'), findsNothing);
     await tap(find.text('账户管理'));
     expect(find.text('本地迁移'), findsNothing);
     await tap(find.byTooltip('返回'));

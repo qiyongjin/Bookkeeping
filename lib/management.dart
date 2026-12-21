@@ -317,47 +317,6 @@ class _NewCategoryState extends State<NewCategory> with Saving {
   }
 }
 
-Future<int?> migrationSheet(BuildContext context, String bookName) =>
-    showModalBottomSheet<int>(
-      context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: paper,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          children: [
-            Row(
-              children: [
-                Expanded(child: label('本地迁移', size: 18, bold: true)),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('关闭'),
-                ),
-              ],
-            ),
-            label('$bookName · 备份文件未加密', size: 13, color: muted),
-            gap(10),
-            for (final (i, title) in ['导出备份', '导入轻记备份'].indexed)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Material(
-                  color: bg,
-                  borderRadius: BorderRadius.circular(14),
-                  clipBehavior: Clip.antiAlias,
-                  child: ListTile(
-                    minTileHeight: 50,
-                    title: label(title),
-                    onTap: () => Navigator.pop(ctx, i),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-
 class MyPage extends StatelessWidget {
   const MyPage({
     super.key,
@@ -455,7 +414,7 @@ class MyPage extends StatelessWidget {
               lilac.withValues(alpha: .2),
             ),
             const Divider(height: 1, indent: 68, endIndent: 16),
-            item('repeat', '本地迁移', '导入或导出当前账本', migrate, blush),
+            item('repeat', '本地迁移', '加密备份与恢复', migrate, blush),
           ],
         ),
       ),

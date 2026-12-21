@@ -6,12 +6,11 @@ import 'reports.dart';
 import 'books.dart';
 import 'overview.dart';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
-import 'backup.dart';
+import 'migration.dart';
 import 'ui.dart';
 import 'theme.dart';
 import 'management.dart';
@@ -52,9 +51,12 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   int tab = 0, bookId = 0, accountOrigin = bookAccounts;
   int? accountId;
   late final BookShelf shelf;
-  bool switching = false;
+  bool switching = false, migrating = false;
   List<RowData> daily = [], filtered = [];
-  RowData get book => shelf.books.firstWhere((r) => r['id'] == bookId);
+  RowData get book => shelf.books.firstWhere(
+    (r) => r['id'] == bookId,
+    orElse: () => shelf.books.first,
+  );
   RowData get account => accounts.firstWhere((r) => r['id'] == accountId);
   DateTime month = DateTime.now();
   List<RowData> accounts = [], templates = [], categories = [];
@@ -81,8 +83,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       final catalog = BookShelf(root);
       await catalog.init();
       if (!mounted) return;
+      db = await catalog.store(0);
       shelf = catalog;
-      db = root;
       await refresh();
     } catch (_) {
       if (mounted) setState(() => error = '账本读取失败');
@@ -100,7 +102,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
 
   Future<void> refresh() async {
     final store = db;
-    if (store == null) return;
+    if (store == null || migrating) return;
     final id = ++request;
     timer?.cancel();
     try {
@@ -307,49 +309,21 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       open(NewAccount(db: db!, groups: groups, group: group));
 
   Future<void> transfer() async {
-    final action = await migrationSheet(context, book['name'] as String);
-    if (!mounted || action == null) return;
+    if (migrating) return;
+    migrating = true;
+    timer?.cancel();
+    request++;
     try {
-      if (action == 0) {
-        final saved = await FilePicker.saveFile(
-          fileName: '轻记-$bookId-${date(DateTime.now())}.json',
-          mimeType: 'application/json',
-          bytes: await exportBook(db!),
-        );
-        if (mounted && saved != null) message(context, '已导出');
-        return;
-      }
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
-      if (files.isEmpty || !mounted) return;
-      final file = files.single;
-      if ((await file.length() ?? 0) > backupLimit) {
-        throw const FormatException();
-      }
-      final bookName = book['name'];
-      final data = readBook(await file.readAsBytes());
-      if (!mounted ||
-          !await confirm(
-            context,
-            '导入 ${data['entries']!.length} 笔账单、${data['accounts']!.length} 个账户。将替换「$bookName」的数据，请先备份。',
-            action: '替换账本',
-          )) {
-        return;
-      }
-      await restoreBook(db!, data);
-      if (!mounted) return;
+      final selected = await migrate(context, shelf, bookId);
+      if (!mounted || selected == null) return;
+      bookId = selected;
+      db = await shelf.store(bookId);
+      accountId = null;
+      filtered = [];
       selectMonth(DateTime.now(), reset: true);
-      await refresh();
-      if (mounted) message(context, '已导入');
-    } catch (_) {
-      if (mounted) {
-        message(
-          context,
-          action == 0 ? '导出失败，备份上限 20 MB' : '导入失败，请选择 20 MB 内的轻记备份',
-        );
-      }
+    } finally {
+      migrating = false;
+      if (mounted) await refresh();
     }
   }
 

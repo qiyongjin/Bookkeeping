@@ -8,7 +8,7 @@ import 'ledger.dart';
 import 'schedule.dart';
 
 const _v1 = ['groups_', 'accounts', 'categories', 'templates', 'entries'];
-const _tables = [
+const backupTables = [
   ..._v1,
   'members',
   'projects',
@@ -21,7 +21,7 @@ const backupLimit = 20 * 1024 * 1024;
 
 Future<Uint8List> exportBook(Database db) => db.transaction((tx) async {
   final data = <String, Object>{'qingji': 3};
-  for (final table in _tables) {
+  for (final table in backupTables) {
     data[table] = await tx.query(table, orderBy: 'rowid');
   }
   final bytes = utf8.encode(jsonEncode(data));
@@ -39,11 +39,13 @@ Map<String, List<RowData>> readBook(Uint8List bytes) {
   _check([1, 2, 3].contains(data['qingji']));
   if (data['qingji'] == 2) data['account_options'] = [];
   if (data['qingji'] == 1) {
-    for (final t in _tables.skip(_v1.length)) {
+    for (final t in backupTables.skip(_v1.length)) {
       data[t] = [];
     }
   }
-  final book = {for (final t in _tables) t: (data[t] as List).cast<RowData>()};
+  final book = {
+    for (final t in backupTables) t: (data[t] as List).cast<RowData>(),
+  };
   _check(book['accounts']!.isNotEmpty && book['groups_']!.isNotEmpty);
   return book;
 }
@@ -92,75 +94,93 @@ void _validate(RowData row) {
 
 // 只写入本地表结构允许的字段，任一步失败则回滚整个账本。
 Future<void> restoreBook(Database db, Map<String, List<RowData>> book) =>
-    db.transaction((tx) async {
-      final accounts = {for (final row in book['accounts']!) row['id']: row};
-      for (final options in book['account_options']!) {
-        final row = accounts[options['account']]!;
-        final original = options['original'] as int;
-        _check(original >= 0 && original < 1000000000000);
-        _check(currencies.containsKey(options['currency']));
-        _check(options['currency'] != 'CNY' || options['rate'] == '1');
-        _check(
-          openingCents(
-                original,
-                row['kind'] as String,
-                options['rate'] as String,
-              ) ==
-              row['opening'],
-        );
-        _check(
-          validFee(options['purchase'] as String) &&
-              validFee(options['redemption'] as String),
-        );
-        _check(RegExp(r'^(\d{4})?$').hasMatch(options['tail'] as String));
-        _check(categoryIcons.containsKey(options['badge']));
-      }
-      for (final t in _tables.reversed) {
-        await tx.delete(t);
-      }
-      for (final t in _tables) {
-        final columns = await tx.rawQuery('PRAGMA table_info($t)');
-        final batch = tx.batch();
-        for (final row in book[t]!) {
-          _check(columns.length == row.length);
-          for (final col in columns) {
-            final key = col['name'] as String;
-            _check(row.containsKey(key));
-            final value = row[key];
-            if (value == null &&
-                const {
-                  'source',
-                  'target',
-                  'members',
-                  'projects',
-                  'merchants',
-                  'rule',
-                  'start',
-                  'until',
-                  'due',
-                }.contains(key)) {
-              continue;
-            }
-            _check(col['type'] == 'INTEGER' ? value is int : value is String);
+    db.transaction(
+      (tx) => replaceRows(tx, (table) => Stream.value(book[table]!)),
+    );
+
+Future<void> clearLedger(DatabaseExecutor tx) async {
+  for (final table in backupTables.reversed) {
+    await tx.delete(table);
+  }
+}
+
+Future<void> replaceRows(
+  Transaction tx,
+  Stream<List<RowData>> Function(String) chunks,
+) async {
+  await clearLedger(tx);
+  for (final t in backupTables) {
+    final columns = await tx.rawQuery('PRAGMA table_info($t)');
+    await for (final rows in chunks(t)) {
+      final batch = tx.batch();
+      for (final row in rows) {
+        _check(columns.length == row.length);
+        for (final col in columns) {
+          final key = col['name'] as String;
+          _check(row.containsKey(key));
+          final value = row[key];
+          if (value == null &&
+              const {
+                'source',
+                'target',
+                'members',
+                'projects',
+                'merchants',
+                'rule',
+                'start',
+                'until',
+                'due',
+              }.contains(key)) {
+            continue;
           }
-          _validate(row);
-          batch.insert(t, row);
+          _check(col['type'] == 'INTEGER' ? value is int : value is String);
         }
-        await batch.commit(noResult: true);
+        _validate(row);
+        batch.insert(t, row);
       }
-      await ensureVisibleAccount(tx);
-      _check((await tx.rawQuery('PRAGMA foreign_key_check')).isEmpty);
-      _check(
-        (await tx.rawQuery(
-          'SELECT 1 FROM entry_info i JOIN entries e ON i.entry=e.id WHERE i.target=e.account OR (i.target IS NOT NULL AND e.income<>0) LIMIT 1',
-        )).isEmpty,
-      );
-      await tx.execute(
-        'UPDATE entries SET source=NULL WHERE source NOT IN (SELECT id FROM templates)',
-      );
-      _check(
-        (await tx.rawQuery(
-          'SELECT 1 FROM entries e JOIN templates t ON e.source=t.id WHERE e.at>=t.due LIMIT 1',
-        )).isEmpty,
-      );
-    });
+      await batch.commit(noResult: true);
+    }
+  }
+  _check((await tx.query('groups_', limit: 1)).isNotEmpty);
+  final accounts = {
+    for (final row in await tx.query('accounts')) row['id']: row,
+  };
+  _check(accounts.isNotEmpty);
+  for (final options in await tx.query('account_options')) {
+    final row = accounts[options['account']]!;
+    final original = options['original'] as int;
+    _check(original >= 0 && original < 1000000000000);
+    _check(currencies.containsKey(options['currency']));
+    _check(options['currency'] != 'CNY' || options['rate'] == '1');
+    _check(
+      openingCents(
+            original,
+            row['kind'] as String,
+            options['rate'] as String,
+          ) ==
+          row['opening'],
+    );
+    _check(
+      validFee(options['purchase'] as String) &&
+          validFee(options['redemption'] as String),
+    );
+    _check(RegExp(r'^(\d{4})?$').hasMatch(options['tail'] as String));
+    _check(categoryIcons.containsKey(options['badge']));
+  }
+
+  await ensureVisibleAccount(tx);
+  _check((await tx.rawQuery('PRAGMA foreign_key_check')).isEmpty);
+  _check(
+    (await tx.rawQuery(
+      'SELECT 1 FROM entry_info i JOIN entries e ON i.entry=e.id WHERE i.target=e.account OR (i.target IS NOT NULL AND e.income<>0) LIMIT 1',
+    )).isEmpty,
+  );
+  await tx.execute(
+    'UPDATE entries SET source=NULL WHERE source NOT IN (SELECT id FROM templates)',
+  );
+  _check(
+    (await tx.rawQuery(
+      'SELECT 1 FROM entries e JOIN templates t ON e.source=t.id WHERE e.at>=t.due LIMIT 1',
+    )).isEmpty,
+  );
+}
