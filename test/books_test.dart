@@ -214,6 +214,8 @@ void main() {
     expect(find.text('一级分类'), findsOneWidget);
     await tap(find.byTooltip('收起'));
     await tap(find.text('本地迁移'));
+    expect(find.text('加密保存为 .qi 文件'), findsOneWidget);
+    expect(find.text('支持 .qi 和旧版 .qingji'), findsOneWidget);
     for (final label in ['只替换「旅行」', '备份全部账本', '恢复全部账本', '导入旧版 JSON']) {
       expect(find.text(label), findsOneWidget);
     }

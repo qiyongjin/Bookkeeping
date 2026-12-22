@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
+import 'app_name.dart';
 import 'migration.dart';
 import 'ui.dart';
 import 'theme.dart';
@@ -27,7 +28,7 @@ class Qingji extends StatelessWidget {
   final Database? database;
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: '轻记',
+    title: appName,
     debugShowCheckedModeBanner: false,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('zh', 'CN')],

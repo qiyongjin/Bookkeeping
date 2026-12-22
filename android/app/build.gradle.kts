@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         applicationId = if (preview) "com.qiyongjin.bookkeeping.preview" else "com.qiyongjin.bookkeeping"
-        manifestPlaceholders["appLabel"] = "轻记"
+        manifestPlaceholders["appLabel"] = "小戚记"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

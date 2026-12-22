@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'app_name.dart';
 import 'backup.dart';
 import 'books.dart';
 import 'full_backup.dart';
@@ -38,8 +39,8 @@ Future<int?> migrationSheet(BuildContext context, String bookName) =>
             ),
             gap(10),
             for (final (i, (title, hint)) in [
-              ('备份全部账本', '加密保存为 .qingji 文件'),
-              ('恢复全部账本', '验证密码后替换全部账本'),
+              ('备份全部账本', '加密保存为 $backupExtension 文件'),
+              ('恢复全部账本', '支持 $backupExtension 和旧版 .qingji'),
               ('导入旧版 JSON', '只替换「$bookName」'),
             ].indexed)
               Padding(
@@ -372,8 +373,7 @@ Future<bool> _save(
   String password,
   BackupProgress p,
 ) async {
-  final name =
-      '轻记-全部账本-${DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '')}.qingji';
+  final name = backupFileName(DateTime.now());
   final stream = exportAll(shelf, active, password, progress: p);
   if (FilePicker.supportsSaveFileFromStream) {
     return await FilePicker.saveFileFromStream(
@@ -506,7 +506,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
     if (context.mounted) {
       message(context, switch (choice) {
         0 => '备份失败，请检查可用空间',
-        1 => '请选择有效的 .qingji 备份',
+        1 => '请选择有效的 $backupExtension 或 .qingji 备份',
         _ => '请选择有效的旧版 JSON 备份',
       });
     }

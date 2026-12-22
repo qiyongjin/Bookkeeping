@@ -7,6 +7,7 @@ import 'package:bookkeeping/backup_stream.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bookkeeping/app_name.dart';
 import 'package:bookkeeping/backup.dart';
 import 'package:bookkeeping/books.dart';
 import 'package:bookkeeping/full_backup.dart';
@@ -55,7 +56,9 @@ void main() {
     final other = await shelf.store(id);
     await recordEntry(other, {...lunch, 'amount': 4500}, flow: '转账', target: 2);
     const password = 'test-only-示例口令';
-    final file = File('${dir.path}/all.qingji');
+    final name = backupFileName(DateTime(2026, 12, 21, 9, 5, 8));
+    expect(name, '小戚记-全部账本-2026-12-21T090508.qi');
+    final file = File('${dir.path}/$name');
     final progress = BackupProgress();
     await exportAll(
       shelf,
@@ -104,7 +107,8 @@ void main() {
       ),
       throwsFormatException,
     );
-    final cancelled = await prepareBackup(file.openRead(), password);
+    final legacyBackup = await file.copy('${dir.path}/all.qingji');
+    final cancelled = await prepareBackup(legacyBackup.openRead(), password);
     expect(cancelled.entries, 2);
     expect(cancelled.photos, 1);
     await cancelled.discard();

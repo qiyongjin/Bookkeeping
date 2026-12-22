@@ -1,7 +1,7 @@
 name: bookkeeping
-description: 轻记，本地个人账本
+description: 小戚记，本地个人账本
 publish_to: 'none'
-version: 0.2.12+14
+version: 0.2.13+15
 
 environment:
   sdk: ^3.14.3
