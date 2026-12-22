@@ -17,6 +17,8 @@ import 'migration.dart';
 import 'ui.dart';
 import 'theme.dart';
 import 'management.dart';
+import 'feedback_page.dart';
+import 'feedback_store.dart';
 import 'drawers.dart';
 import 'entry.dart';
 import 'templates.dart';
@@ -490,6 +492,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                   if (mounted) await refresh();
                 },
                 migrate: transfer,
+                feedback: () => open(FeedbackPage(FeedbackStore(shelf.root))),
               ),
               myAccounts || bookAccounts => Accounts(
                 view: viewAccount,

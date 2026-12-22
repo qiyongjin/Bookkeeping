@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>NSCameraUsageDescription</key>
-    <string>拍摄票据并附在账单上</string>
+    <string>拍摄票据或反馈图片</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>选择票据照片并附在账单上</string>
+    <string>选择票据或反馈图片</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

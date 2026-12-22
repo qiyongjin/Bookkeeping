@@ -324,10 +324,11 @@ class MyPage extends StatelessWidget {
     required this.switchBook,
     required this.manage,
     required this.migrate,
+    required this.feedback,
     required this.categories,
   });
   final String bookName;
-  final VoidCallback switchBook, manage, migrate, categories;
+  final VoidCallback switchBook, manage, migrate, categories, feedback;
 
   Widget item(
     String icon,
@@ -415,6 +416,14 @@ class MyPage extends StatelessWidget {
             ),
             const Divider(height: 1, indent: 68, endIndent: 16),
             item('repeat', '本地迁移', '加密备份与恢复', migrate, blush),
+            const Divider(height: 1, indent: 68, endIndent: 16),
+            item(
+              'heart',
+              '意见反馈',
+              '问题、需求、功能建议与 Bug',
+              feedback,
+              blue.withValues(alpha: .1),
+            ),
           ],
         ),
       ),

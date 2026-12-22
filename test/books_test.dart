@@ -232,6 +232,29 @@ void main() {
     expect(find.text('本地迁移'), findsNothing);
     await tap(find.byTooltip('返回'));
     expect(find.text('基础功能'), findsOneWidget);
+    await tap(find.text('意见反馈'));
+    for (final type in ['问题', '需求', '功能建议', 'Bug']) {
+      await tap(find.text(type));
+    }
+    await tap(find.text('保存反馈'));
+    expect(find.text('请填写反馈内容'), findsOneWidget);
+    await tap(find.text('添加图片'));
+    expect(find.text('从相册选择'), findsOneWidget);
+    expect(find.text('拍照'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 50));
+    await settle();
+    await tester.enterText(find.byType(TextField).first, '无法查看明细');
+    await tap(find.text('保存反馈'));
+    await tap(find.text('反馈记录'));
+    expect(find.text('待上传'), findsOneWidget);
+    expect(find.text('Bug'), findsOneWidget);
+    expect(find.text('无法查看明细'), findsOneWidget);
+    await tap(find.byTooltip('删除反馈'));
+    await tap(find.text('删除'));
+    await settle();
+    expect(find.text('暂无反馈'), findsOneWidget);
+    await tap(find.byTooltip('返回'));
+    await tap(find.byTooltip('返回'));
     await tap(find.text('切换账本'));
     expect(find.text('新建账本'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
