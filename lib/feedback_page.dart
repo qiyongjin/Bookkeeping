@@ -78,17 +78,15 @@ class _FeedbackPageState extends State<FeedbackPage> {
     try {
       final store = widget.store;
       final record = await store.save(type, description.text, photos);
-      final sent = await store.upload(record);
+      final result = await store.upload(record);
       if (!mounted) return;
       description.clear();
       photos.clear();
       message(
         context,
-        sent
-            ? '反馈已提交'
-            : store.online
-            ? '上传失败，已保存，可在反馈记录中重试'
-            : '已保存到反馈记录，待上传',
+        result == UploadResult.sent || result == UploadResult.local
+            ? result.message
+            : '已保存。${result.message}',
       );
     } on FormatException catch (e) {
       if (mounted) message(context, e.message);
@@ -191,10 +189,12 @@ class _FeedbackPageState extends State<FeedbackPage> {
             ],
           ),
           gap(12),
-          label('选填，每张不超过 5 MB。请遮挡隐私信息。', size: 12, color: muted),
+          label('选填，静态 JPEG、PNG、WebP，每张最多 5 MB。', size: 12, color: muted),
           gap(20),
           label(
-            widget.store.online ? '仅上传你填写的内容和所选图片。' : '反馈服务暂未开通，内容仅保存在本机。',
+            widget.store.online
+                ? '提交时会发送反馈、所选图片和安装标识，服务器会记录 IP。请遮挡隐私信息。'
+                : '反馈服务暂未开通，内容仅保存在本机。',
             size: 13,
             color: muted,
           ),
@@ -317,8 +317,8 @@ class _HistoryState extends State<_History> {
       if (delete) {
         await widget.store.remove(record);
       } else {
-        final sent = await widget.store.upload(record);
-        if (mounted) message(context, sent ? '反馈已提交' : '上传失败，请稍后重试');
+        final result = await widget.store.upload(record);
+        if (mounted) message(context, result.message);
       }
       records = widget.store.records();
     } catch (_) {
@@ -356,7 +356,11 @@ class _HistoryState extends State<_History> {
                         label(record.type.label, bold: true),
                         const Spacer(),
                         label(
-                          record.sent ? '已提交' : '待上传',
+                          record.receipt != null
+                              ? '已提交 #${record.receipt}'
+                              : record.sent
+                              ? '已提交'
+                              : '待上传',
                           color: action,
                           size: 13,
                         ),

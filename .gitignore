@@ -1,4 +1,7 @@
 # Miscellaneous
+feedback.local.json
+signing.key
+*.pem
 *.class
 *.log
 *.pyc

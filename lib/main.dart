@@ -56,6 +56,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   int tab = 0, bookId = 0, accountOrigin = bookAccounts;
   int? accountId;
   late final BookShelf shelf;
+  late final Future<FeedbackStore> feedback;
   bool switching = false, migrating = false;
   List<RowData> daily = [], filtered = [];
   RowData get book => shelf.books.firstWhere(
@@ -90,7 +91,10 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       if (!mounted) return;
       db = await catalog.store(0);
       shelf = catalog;
+      feedback = FeedbackStore.configured(root);
       await refresh();
+      final store = await feedback;
+      if (mounted) store.installation.ignore();
     } catch (_) {
       if (mounted) setState(() => error = '账本读取失败');
     }
@@ -492,7 +496,10 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                   if (mounted) await refresh();
                 },
                 migrate: transfer,
-                feedback: () => open(FeedbackPage(FeedbackStore(shelf.root))),
+                feedback: () async {
+                  final store = await feedback;
+                  if (mounted) await open(FeedbackPage(store));
+                },
               ),
               myAccounts || bookAccounts => Accounts(
                 view: viewAccount,

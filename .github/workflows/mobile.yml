@@ -25,15 +25,12 @@ jobs:
           git clone --quiet --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign --dart-define="FEEDBACK_URL=$FEEDBACK_URL"
-        env:
-          FEEDBACK_URL: ${{ vars.FEEDBACK_URL }}
+      - run: flutter build ios --release --no-codesign
         if: runner.os == 'macOS'
       - run: flutter analyze && flutter test
         if: runner.os == 'Linux'
-      - run: flutter build apk --release --target-platform android-arm64 --dart-define="FEEDBACK_URL=$FEEDBACK_URL"
+      - run: flutter build apk --release --target-platform android-arm64
         env:
-          FEEDBACK_URL: ${{ vars.FEEDBACK_URL }}
           BOOKKEEPING_PREVIEW: 'true'
         if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4

@@ -68,7 +68,9 @@ void main() {
     final current = find.byKey(ValueKey('month-${at.substring(0, 7)}'));
     final older = find.byKey(ValueKey('month-${last.substring(0, 7)}'));
     await tester.pumpWidget(Qingji(database: db));
-    await settle();
+    for (var i = 0; i < 10 && find.text('总资产').evaluate().isEmpty; i++) {
+      await settle();
+    }
     await tester.tap(find.text('总资产'));
     await settle();
     await tester.tap(find.byTooltip('查看流水'));

@@ -6,11 +6,9 @@ Flutter 本地账本 · Android / iOS
 
 「我的」可管理账户和分类。
 
-「我的 → 意见反馈」支持文字与图片。反馈记录仅存本机，不随账本备份。
+「我的 → 意见反馈」可提交文字和图片。反馈记录不随账本备份。
 
-上传需设置 GitHub Actions 变量 `FEEDBACK_URL` 并重新打包。本地用 `--dart-define=FEEDBACK_URL=https://example.com/feedback`。
-
-接口用 HTTPS POST multipart/form-data。字段为 `id`、`type`（question/request/feature/bug）、`description`、`created_at`（UTC）、`images`（可重复，最多 6 张，每张 5 MB）。按 id 去重，成功返回 2xx。
+上传到 `https://qyjai.com/api/feedback`。本地打包用 `--dart-define-from-file=feedback.local.json`，传入 `FEEDBACK_PUBLIC_KEY`（PEM）和 `FEEDBACK_SIGNING_KEY`。不配则仅本地保存。勿提交密钥。
 
 「我的 → 本地迁移」可加密备份全部账本。请记住密码，无法找回。
 
