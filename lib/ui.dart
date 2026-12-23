@@ -4,8 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'theme.dart';
+import 'message.dart';
 
 export 'category_icons.dart';
+export 'message.dart';
 
 const ink = LedgerColors.ink,
     muted = LedgerColors.muted,
@@ -394,11 +396,6 @@ Future<T?> choose<T>(
   ),
 );
 
-void message(BuildContext c, String text) => ScaffoldMessenger.of(c)
-  ..removeCurrentSnackBar()
-  ..showSnackBar(
-    SnackBar(content: Text(text), duration: const Duration(milliseconds: 1400)),
-  );
 Future<bool> confirm(
   BuildContext context,
   String text, {
@@ -436,7 +433,7 @@ mixin Saving<T extends StatefulWidget> on State<T> {
     try {
       await write();
       if (!mounted) return;
-      message(context, success);
+      message(context, success, success: true);
       if (again != null) {
         again();
       } else {

@@ -385,7 +385,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
     d.accounts = await balances(widget.db);
     if (mounted) {
       setState(d.reset);
-      if (result == true) message(context, '模板已保存，账单尚未入账');
+      if (result == true) message(context, '模板已保存，账单尚未入账', success: true);
     }
   }
 

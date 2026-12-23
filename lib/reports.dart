@@ -133,7 +133,7 @@ class _ReportsState extends State<Reports> {
           bytes: bytes,
           mimeType: 'text/csv',
         );
-        if (saved != null && mounted) message(context, '已导出');
+        if (saved != null && mounted) message(context, '已导出', success: true);
       }
     } catch (_) {
       if (mounted) message(context, '操作失败，请重试');

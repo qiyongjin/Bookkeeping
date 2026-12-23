@@ -417,7 +417,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
         '备份',
         (p) => _save(shelf, active, password, p),
       );
-      if (context.mounted && saved) message(context, '加密备份已保存');
+      if (context.mounted && saved) message(context, '加密备份已保存', success: true);
       return null;
     }
     // 部分手机无法按自定义扩展名筛选，读取后按文件内容验证。
@@ -450,7 +450,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
         '正在导入旧版账本…',
         () async => restoreBook(await shelf.store(active), data),
       );
-      if (context.mounted) message(context, '已导入「$name」');
+      if (context.mounted) message(context, '已导入「$name」', success: true);
       return active;
     }
     bool failed = false;
@@ -493,6 +493,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
       message(
         context,
         '已恢复 ${data.books.length} 个账本、${data.entries} 笔流水和 ${data.photos} 张图片',
+        success: true,
       );
     }
     return data.active;

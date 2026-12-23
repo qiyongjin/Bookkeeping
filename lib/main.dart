@@ -35,6 +35,7 @@ class Qingji extends StatelessWidget {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('zh', 'CN')],
     theme: ledgerTheme(),
+    builder: (_, child) => MessageHost(child: child!),
     home: Home(database: database),
   );
 }
@@ -981,7 +982,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       await deleteEntry(db!, row['id'] as int);
       await refresh();
       onChanged?.call();
-      if (mounted) message(context, '已删除');
+      if (mounted) message(context, '已删除', success: true);
     } catch (_) {
       if (mounted) message(context, '删除失败');
     }

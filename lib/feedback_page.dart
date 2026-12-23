@@ -87,6 +87,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
         result == UploadResult.sent || result == UploadResult.local
             ? result.message
             : '已保存。${result.message}',
+        success: result == UploadResult.sent || result == UploadResult.local,
       );
     } on FormatException catch (e) {
       if (mounted) message(context, e.message);
@@ -318,7 +319,13 @@ class _HistoryState extends State<_History> {
         await widget.store.remove(record);
       } else {
         final result = await widget.store.upload(record);
-        if (mounted) message(context, result.message);
+        if (mounted) {
+          message(
+            context,
+            result.message,
+            success: result == UploadResult.sent,
+          );
+        }
       }
       records = widget.store.records();
     } catch (_) {
