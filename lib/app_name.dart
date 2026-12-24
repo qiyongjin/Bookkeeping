@@ -1,4 +1,4 @@
-const appName = '小戚记';
+const appName = '小七记';
 const backupExtension = '.qi';
 
 String backupFileName(DateTime time) {

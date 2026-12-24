@@ -1,6 +1,8 @@
-# 小戚记
+# 小七记
 
 Flutter 本地账本 · Android / iOS
+
+[下载安装包](https://github.com/qiyongjin/Bookkeeping/releases/latest)
 
 收支、转账、分组账户、定时模板、年度财报。
 
@@ -14,7 +16,7 @@ Flutter 本地账本 · Android / iOS
 
 恢复 `.qi` 或旧版 `.qingji` 会替换全部账本。导入旧版 JSON 只替换当前账本。
 
-票据图片单独保存，随账本备份。新版备份需用 0.2.12 或更高版本恢复。
+票据图片单独保存，随账本备份。旧版「小戚记」备份仍可恢复。
 
 定时仅记账，重开自动补记。中国大陆日历支持 2026–2027 年。
 

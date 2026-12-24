@@ -57,7 +57,7 @@ void main() {
     await recordEntry(other, {...lunch, 'amount': 4500}, flow: '转账', target: 2);
     const password = 'test-only-示例口令';
     final name = backupFileName(DateTime(2026, 12, 21, 9, 5, 8));
-    expect(name, '小戚记-全部账本-2026-12-21T090508.qi');
+    expect(name, '小七记-全部账本-2026-12-21T090508.qi');
     final file = File('${dir.path}/$name');
     final progress = BackupProgress();
     await exportAll(
