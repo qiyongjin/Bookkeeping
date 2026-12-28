@@ -112,6 +112,9 @@ Future<void> restoreBook(Database db, Map<String, List<RowData>> book) async {
 }
 
 Future<void> clearLedger(DatabaseExecutor tx) async {
+  // 新账本可能复用旧账户编号，恢复时解除本机的支付绑定。
+  await tx.execute('DROP TABLE IF EXISTS payment_events');
+  await tx.execute('DROP TABLE IF EXISTS payment_sources');
   for (final table in backupTables.reversed) {
     await tx.delete(table);
   }

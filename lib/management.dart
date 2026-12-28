@@ -320,6 +320,8 @@ class _NewCategoryState extends State<NewCategory> with Saving {
 class MyPage extends StatelessWidget {
   const MyPage({
     super.key,
+    this.payments,
+    this.pendingPayments = 0,
     required this.bookName,
     required this.switchBook,
     required this.manage,
@@ -328,6 +330,8 @@ class MyPage extends StatelessWidget {
     required this.categories,
   });
   final String bookName;
+  final VoidCallback? payments;
+  final int pendingPayments;
   final VoidCallback switchBook, manage, migrate, categories, feedback;
 
   Widget item(
@@ -415,6 +419,16 @@ class MyPage extends StatelessWidget {
               lilac.withValues(alpha: .2),
             ),
             const Divider(height: 1, indent: 68, endIndent: 16),
+            if (payments != null) ...[
+              item(
+                'clock',
+                '自动记账',
+                pendingPayments > 0 ? '$pendingPayments 笔待确认' : '微信与支付宝通知',
+                payments!,
+                blue.withValues(alpha: .1),
+              ),
+              const Divider(height: 1, indent: 68, endIndent: 16),
+            ],
             item('repeat', '本地迁移', '加密备份与恢复', migrate, blush),
             const Divider(height: 1, indent: 68, endIndent: 16),
             item(

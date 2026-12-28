@@ -1,6 +1,11 @@
 import 'photos.dart';
 
 import 'dart:async';
+import 'dart:io';
+
+import 'payment_page.dart';
+import 'payments.dart';
+
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -73,6 +78,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   List<String> groups = [];
   Timer? timer;
   late final AppLifecycleListener listener;
+  int pendingPayments = 0;
   String? error;
   int request = 0;
 
@@ -80,6 +86,22 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     listener = AppLifecycleListener(onResume: refresh);
+    if (Platform.isAndroid) {
+      paymentChannel.setMethodCallHandler((call) async {
+        if (!mounted || call.method != 'changed') return;
+        paymentRevision.value++;
+        await refresh();
+        if (mounted &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          message(context, switch (call.arguments) {
+            'posted' => '已自动记账',
+            'pending' => '有一笔收支待确认',
+            _ => '自动记账失败，请核对流水',
+          });
+        }
+      });
+    }
     initialize();
   }
 
@@ -103,6 +125,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    if (Platform.isAndroid) paymentChannel.setMethodCallHandler(null);
     stopMovements();
     if (db != null) unawaited(shelf.close());
     listener.dispose();
@@ -119,6 +142,15 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       final active = bookId;
       final filter = tab == accountTab ? accountId : null;
       await postDue(store, DateTime.now());
+      if (Platform.isAndroid) {
+        try {
+          final settings = PaymentSettings(shelf);
+          await settings.load();
+          pendingPayments = await PaymentSettings.pending(await settings.store);
+        } catch (_) {
+          // 可选的通知服务不可用时，仍允许手动记账。
+        }
+      }
       final openMonths = tab == historyTab
           ? expanded.keys.toList()
           : <String>[];
@@ -483,6 +515,10 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                 record: entry,
               ),
               4 => MyPage(
+                payments: Platform.isAndroid
+                    ? () => open(PaymentPage(shelf))
+                    : null,
+                pendingPayments: pendingPayments,
                 bookName: book['name'] as String,
                 switchBook: () => goTab(0),
                 manage: () => goTab(myAccounts),

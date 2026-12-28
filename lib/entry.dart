@@ -132,7 +132,10 @@ class EntryPage extends StatefulWidget {
     required this.db,
     required this.draft,
     this.photo,
+    this.paymentId,
+    this.merchant,
   });
+  final String? paymentId, merchant;
   final String? photo;
   final Database db;
   final Draft draft;
@@ -176,7 +179,13 @@ class _EntryPageState extends State<EntryPage> with Saving {
   void initState() {
     super.initState();
     final row = d.original;
-    if (row == null) return;
+    if (row == null) {
+      if (d.income == 1) kind = '收入';
+      if (widget.merchant?.isNotEmpty == true) {
+        tags['merchants'] = widget.merchant!;
+      }
+      return;
+    }
     final flow = row['flow'] as String;
     if (loans.contains(flow)) {
       kind = '借贷';
@@ -414,7 +423,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
         : adjusting
         ? increase
         : ['借入', '收款', '报销'].contains(flow);
-    if (!editing) {
+    if (!editing && widget.paymentId == null) {
       final time = DateTime.now();
       d.at = kind == '余额'
           ? time
@@ -446,6 +455,7 @@ class _EntryPageState extends State<EntryPage> with Saving {
         widget.db,
         fields,
         entryId: d.original?['id'] as int?,
+        paymentId: widget.paymentId,
         flow: flow,
         target: kind == '转账' ? target : null,
         tags: Map.of(tags),
@@ -714,7 +724,9 @@ class _EntryPageState extends State<EntryPage> with Saving {
         onPressed: () => category(manage: true),
         child: const Text('分类管理'),
       ),
-      save: editing
+      save: widget.paymentId != null
+          ? button('确认入账', saving ? null : () => submit(false))
+          : editing
           ? button('保存修改', saving ? null : () => submit(false))
           : Row(
               children: [

@@ -237,6 +237,7 @@ Future<List<RowData>> transactions(
 Future<void> recordEntry(
   Database db,
   RowData fields, {
+  String? paymentId,
   int? entryId,
   String flow = '收支',
   int? target,
@@ -252,6 +253,15 @@ Future<void> recordEntry(
         throw const FormatException('请选择不同的转入账户');
       }
       final row = {...fields};
+      if (paymentId != null) {
+        final count = await tx.update(
+          'payment_events',
+          {'status': '确认入账'},
+          where: 'id=? AND status=?',
+          whereArgs: [paymentId, '待确认'],
+        );
+        if (count != 1) throw const FormatException('这条通知已处理');
+      }
       // 编辑余额记录时回填的是带方向的差额，新建时输入实际余额。
       if (flow == '余额' && entryId == null) {
         final current =
