@@ -25,6 +25,13 @@ jobs:
           git clone --quiet --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter pub get
+      - name: Test payment notifications
+        if: runner.os == 'Linux'
+        working-directory: android/app/src
+        run: |
+          pkg=com/qiyongjin/bookkeeping
+          kotlinc main/kotlin/$pkg/PaymentParser.kt test/kotlin/$pkg/PaymentParserTest.kt -include-runtime -d "$RUNNER_TEMP/payments.jar"
+          java -jar "$RUNNER_TEMP/payments.jar"
       - name: Build unsigned IPA
         if: runner.os == 'macOS'
         run: |
@@ -46,11 +53,6 @@ jobs:
       - run: flutter analyze && flutter test
         if: runner.os == 'Linux'
       - run: flutter build apk --release --target-platform android-arm64
-        env:
-          BOOKKEEPING_PREVIEW: 'true'
-        if: runner.os == 'Linux'
-      - run: bash gradlew :app:testReleaseUnitTest -Ptarget-platform=android-arm64
-        working-directory: android
         env:
           BOOKKEEPING_PREVIEW: 'true'
         if: runner.os == 'Linux'
