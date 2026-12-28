@@ -26,18 +26,23 @@ class PaymentListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName
-        if (pkg != WECHAT && pkg != ALIPAY) return
+        if (pkg == packageName || sbn.user != android.os.Process.myUserHandle()) return
         val settings = paymentSettings()
         val snapshot = settings.getString("settings", null) ?: return
         val config = runCatching { JSONObject(snapshot) }.getOrNull() ?: return
-        if (!config.optBoolean("enabled") || !config.optBoolean(pkg)) return
+        if (!config.optBoolean("enabled")) return
+        val custom = pkg != WECHAT && pkg != ALIPAY
+        if (custom) {
+            val app = config.optJSONObject("custom")?.optJSONObject(pkg) ?: return
+            if (!app.optBoolean("enabled")) return
+        } else if (!config.optBoolean(pkg)) return
         val n = sbn.notification
         if (n.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0 ||
             n.extras.containsKey(Notification.EXTRA_MESSAGES)) return
-        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val body = (n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: n.extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
-        val pay = PaymentParser.parse(pkg, title, body) ?: return
+        val pay = PaymentParser.parse(pkg, title, body, custom) ?: return
         if (!config.optBoolean(if (pay.income) "income" else "expense")) return
         val time = sbn.postTime
         val key = sbn.key
@@ -60,7 +65,11 @@ class PaymentListener : NotificationListenerService() {
         require(file.matches(Regex("""qingji(?:_book_\d+|_[0-9a-f]{32}_\d+)?\.db""")))
         val path = getDatabasePath(file)
         check(path.isFile)
-        val source = if (pkg == WECHAT) "微信" else "支付宝"
+        val source = when (pkg) {
+            WECHAT -> "微信"
+            ALIPAY -> "支付宝"
+            else -> config.getJSONObject("custom").getJSONObject(pkg).getString("name")
+        }
         val id = MessageDigest.getInstance("SHA-256").digest("$pkg|$key|$time".toByteArray())
             .joinToString("") { "%02x".format(it) }
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)

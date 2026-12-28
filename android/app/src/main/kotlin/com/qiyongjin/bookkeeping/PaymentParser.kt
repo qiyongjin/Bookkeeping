@@ -35,10 +35,39 @@ internal object PaymentParser {
         Regex("电费|水费") to ("居家" to "水电"),
     )
 
-    fun parse(pkg: String, title: String, body: String): Payment? {
-        val titles = sources[pkg] ?: return null
+    private val customDebit = Regex("""(?:支出|消费|扣款|支付|(?<!收到)付款)(?:成功|金额)?[\s：:]*$""")
+    private val customCredit = Regex("""(?:收款|入账|到账|收入|存入|收到付款)(?:成功|金额|通知)?[\s：:]*$""")
+    private val balance = Regex("""(?:余额|可用额度)[\s：:为]*$""")
+    private val uncertain = Regex("密码|安全码|授权码|待收取|待扣款|未入账|未扣款|未收款|预约|即将|取消|应付|应支付|需支付|需付款|提醒您支付|请支付|请付款|请确认|请您|需要支付|满减|优惠|积分|广告|限额|累计|合计|上限|预算|USD|HKD|EUR", RegexOption.IGNORE_CASE)
+
+    private fun money(text: String) = amount.findAll(text).filter {
+        val s = it.value.trim()
+        s.startsWith("￥") || s.startsWith("¥") || s.startsWith("人民币") || s.endsWith("元")
+    }
+
+    private fun cents(value: MatchResult): Long? {
+        val n = value.groupValues[1].replace(",", "").toLong() * 100 +
+            value.groupValues[2].padEnd(2, '0').toInt()
+        return n.takeIf { it in 1L..999999999999L }
+    }
+
+    // A bank alert may include a separate available balance. Never infer a merchant from free text.
+    private fun customPayment(text: String): Payment? {
+        if (uncertain.containsMatchIn(text)) return null
+        val value = money(text).filterNot { balance.containsMatchIn(text.substring(0, it.range.first)) }
+            .singleOrNull() ?: return null
+        val before = text.substring(0, value.range.first)
+        val income = customCredit.containsMatchIn(before)
+        if (income == customDebit.containsMatchIn(before)) return null
+        return Payment(cents(value) ?: return null, income, "", if (income) "其他" else "", "", true)
+    }
+
+    fun parse(pkg: String, title: String, body: String, custom: Boolean = false): Payment? {
+        if (title.length + body.length > 1024) return null
+        val titles = sources[pkg]
         val heading = title.trim()
         val text = when {
+            titles == null -> if (custom) "$heading\n$body" else return null
             heading in titles -> "$heading\n$body"
             pkg == WECHAT && heading == "微信" &&
                 (body.startsWith("微信支付：") || body.startsWith("微信支付:")) -> body
@@ -47,16 +76,11 @@ internal object PaymentParser {
         }.replace('　', ' ')
         if (text.length > 1024 || skip.containsMatchIn(text) ||
             text.contains(Regex("待收取|收款码|已取消|未支付|未付款|未成功|尚未|到账失败|支付提醒：请|风险提示|[$]|USD|HKD|EUR"))) return null
+        if (titles == null) return customPayment(text)
         val income = credit.containsMatchIn(text) || text.contains("支付宝到账") ||
             text.contains("微信支付收款") || text.contains("二维码收款") || text.contains("微信收款到账")
         if (income == debit.containsMatchIn(text)) return null
-        val value = amount.findAll(text).filter {
-            val s = it.value.trim()
-            s.startsWith("￥") || s.startsWith("¥") || s.startsWith("人民币") || s.endsWith("元")
-        }.singleOrNull() ?: return null
-        val cents = value.groupValues[1].replace(",", "").toLong() * 100 +
-            value.groupValues[2].padEnd(2, '0').toInt()
-        if (cents !in 1L..999999999999L) return null
+        val cents = cents(money(text).singleOrNull() ?: return null) ?: return null
         val merchant = if (income) "" else
             (shop.find(text) ?: paidTo.find(text))?.groupValues?.get(1)?.trim().orEmpty()
                 .substringBefore("支付方式").substringBefore("付款方式").trim()

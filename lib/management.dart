@@ -423,7 +423,7 @@ class MyPage extends StatelessWidget {
               item(
                 'clock',
                 '自动记账',
-                pendingPayments > 0 ? '$pendingPayments 笔待确认' : '微信与支付宝通知',
+                pendingPayments > 0 ? '$pendingPayments 笔待确认' : '选择应用，识别收支通知',
                 payments!,
                 blue.withValues(alpha: .1),
               ),

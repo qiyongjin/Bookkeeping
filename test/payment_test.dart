@@ -38,6 +38,82 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
+  testWidgets('按需读取应用，搜索、选账户、停用和移除', (tester) async {
+    final db = (await tester.runAsync(fresh))!;
+    addTearDown(db.close);
+    final shelf = BookShelf(db);
+    await tester.runAsync(shelf.init);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var config = '{}';
+    var reads = 0;
+    messenger.setMockMethodCallHandler(paymentChannel, (call) async {
+      switch (call.method) {
+        case 'apps':
+          reads++;
+          return {'example.bank': '测试银行', 'example.other': '其他应用'};
+        case 'read':
+          return config;
+        case 'write':
+          config = call.arguments as String;
+        case 'access':
+          return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(paymentChannel, null));
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(finder, findsWidgets);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(String text) async {
+      final finder = find.text(text).last;
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(MaterialApp(home: PaymentPage(shelf)));
+    await waitFor(find.text('微信'));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    await tap('添加监听应用');
+    await tester.enterText(find.byType(TextField), 'BANK');
+    await tester.pumpAndSettle();
+    expect(find.text('其他应用'), findsNothing);
+    expect(reads, 1);
+    await tap('测试银行');
+    await tap('微信零钱 · 日常资金');
+    await waitFor(find.text('example.bank'));
+    expect(config, isNot(contains('example.other')));
+    final settings = PaymentSettings(shelf);
+    await tester.runAsync(() async {
+      await settings.load();
+      expect(settings.sources, {'example.bank'});
+      expect(settings.enabled, isFalse);
+      expect((await db.query('payment_sources')).single['account'], 1);
+      settings.disable('example.bank');
+      await settings.save();
+      final next = PaymentSettings(shelf);
+      await next.load();
+      expect(next.apps['example.bank'], '测试银行');
+      expect(next.sources, isEmpty);
+      await next.remove('example.bank');
+      await next.save();
+      expect(await db.query('payment_sources'), isEmpty);
+      expect(config, isNot(contains('example.bank')));
+    });
+  });
+
   test('监听默认关闭，绑定失效后不复用账户编号，导入时重置', () async {
     final db = await fresh();
     addTearDown(db.close);

@@ -22,6 +22,7 @@ class PaymentSettings {
   int bookId = 0;
   bool enabled = false, automatic = false, income = true, expense = true;
   final sources = <String>{};
+  final apps = {...paymentApps};
 
   Future<Database> get store => shelf.store(bookId);
   String get name =>
@@ -44,6 +45,16 @@ class PaymentSettings {
       return;
     }
     sources.addAll(paymentApps.keys.where((pkg) => data[pkg] == true));
+    final custom = data['custom'];
+    if (custom is Map<String, dynamic>) {
+      for (final entry in custom.entries) {
+        if (paymentApps.containsKey(entry.key)) continue;
+        if (entry.value case {'name': String name, 'enabled': bool active}) {
+          apps[entry.key] = name;
+          if (active) sources.add(entry.key);
+        }
+      }
+    }
     enabled = data['enabled'] == true;
     automatic = data['automatic'] == true;
     income = data['income'] != false;
@@ -88,6 +99,14 @@ class PaymentSettings {
         'income': income,
         'expense': expense,
         for (final pkg in paymentApps.keys) pkg: sources.contains(pkg),
+        'custom': {
+          for (final app in apps.entries)
+            if (!paymentApps.containsKey(app.key))
+              app.key: {
+                'name': app.value,
+                'enabled': sources.contains(app.key),
+              },
+        },
       }),
     );
   }
@@ -99,6 +118,21 @@ class PaymentSettings {
       'package': pkg,
       'account': account,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  void disable(String pkg) {
+    sources.remove(pkg);
+    if (sources.isEmpty) enabled = false;
+  }
+
+  Future<void> remove(String pkg) async {
+    disable(pkg);
+    apps.remove(pkg);
+    await (await store).delete(
+      'payment_sources',
+      where: 'package=?',
+      whereArgs: [pkg],
+    );
   }
 
   static Future<int> pending(Database db) async {

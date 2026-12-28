@@ -21,6 +21,24 @@ fun main() {
     }
 
     run {
+        fun bank(text: String) = PaymentParser.parse("example.bank", "动账提醒", text, custom = true)
+        val debit = bank("您尾号1234的账户消费人民币25.08元，余额1,000.00元")!!
+        check(debit.amount == 2508L && !debit.income && debit.needsReview && debit.merchant.isEmpty())
+        val salary = bank("工资入账人民币9,800.01元，可用余额为11500.21元")!!
+        check(salary.income && salary.amount == 980001L && salary.needsReview)
+        check(bank("收款到账 18元")!!.income)
+        check(bank("收到付款 13元")!!.income)
+        check(PaymentParser.parse("example.pay", "支付成功", "￥6.00", true)!!.amount == 600L)
+        check(PaymentParser.parse(WECHAT, "聊天", "已支付￥6.00", true) == null)
+        for (body in listOf("当前余额800元", "验证码 123456，支付100元", "请付款55元",
+            "消费50元，入账90元", "退款到账125元", "扣款失败 90元", "支付金额：订单号2345",
+            "预计收入1000元", "消费0元", "收入25美元", "尾号0000余额10元", "支付成功12.345元",
+            "本月累计支出600元", "未入账10元", "请您支付50元")) {
+            check(bank(body) == null) { body }
+        }
+    }
+
+    run {
         val text = "支付成功 ¥2.00"
         check(PaymentParser.parse("unknown", "微信支付", text) == null)
         check(PaymentParser.parse(WECHAT, "家人群", text) == null)

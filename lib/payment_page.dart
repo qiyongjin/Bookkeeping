@@ -103,28 +103,68 @@ class _PaymentPageState extends State<PaymentPage> {
     }
   }
 
-  Future<void> selectAccount(String pkg) async {
-    final id = await choose(context, '${paymentApps[pkg]}默认账户', {
+  Future<void> addApp() async {
+    final app = await showModalBottomSheet<MapEntry<String, String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _AppPicker(settings!.sources),
+    );
+    if (mounted && app != null) await selectAccount(app.key, app.value);
+  }
+
+  Future<void> selectAccount(String pkg, [String? name]) async {
+    if (accounts.isEmpty) {
+      message(context, '请先添加账户');
+      return;
+    }
+    final app = paymentApps[pkg] ?? name ?? settings!.apps[pkg]!;
+    final id = await choose(context, '$app · 默认账户', {
       for (final a in accounts) a['id'] as int: '${a['name']} · ${a['bucket']}',
     });
     if (id == null || !mounted) return;
     await update((s) async {
       await s.bind(pkg, id);
+      s.apps[pkg] = app;
       s.sources.add(pkg);
     });
   }
 
   Widget source(String pkg) {
     final s = settings!;
+    final custom = !paymentApps.containsKey(pkg);
     final checked = s.sources.contains(pkg);
     final account = accounts.where((a) => a['id'] == links[pkg]).firstOrNull;
     return ListTile(
-      leading: Icon(Icons.account_balance_wallet_outlined, color: action),
-      title: label(paymentApps[pkg]!),
-      subtitle: label(
-        checked ? '默认账户 · ${account?['name'] ?? '请重新选择'} ›' : '未监听',
-        size: 13,
-        color: checked ? action : muted,
+      leading: custom
+          ? IconButton(
+              tooltip: '移除应用',
+              icon: const Icon(Icons.remove_circle_outline, color: muted),
+              onPressed: () async {
+                if (await confirm(
+                      context,
+                      '移除「${s.apps[pkg]}」后保留已有账单。',
+                      action: '移除',
+                    ) &&
+                    mounted) {
+                  await update((s) => s.remove(pkg));
+                }
+              },
+            )
+          : const Icon(Icons.account_balance_wallet_outlined, color: action),
+      title: label(s.apps[pkg]!, lines: 1),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (custom) label(pkg, size: 11, color: muted, lines: 1),
+          label(
+            checked ? '默认账户 · ${account?['name'] ?? '请重新选择'} ›' : '未监听',
+            lines: 1,
+            size: 13,
+            color: checked ? action : muted,
+          ),
+        ],
       ),
       onTap: () => selectAccount(pkg),
       trailing: Switch(
@@ -133,10 +173,7 @@ class _PaymentPageState extends State<PaymentPage> {
           if (on) {
             selectAccount(pkg);
           } else {
-            update((s) async {
-              s.sources.remove(pkg);
-              if (s.sources.isEmpty) s.enabled = false;
-            });
+            update((s) async => s.disable(pkg));
           }
         },
       ),
@@ -246,9 +283,20 @@ class _PaymentPageState extends State<PaymentPage> {
                     Column(
                       children: [
                         row('默认账本', s.name, selectBook),
-                        for (final pkg in paymentApps.keys) source(pkg),
+                        for (final pkg in s.apps.keys) source(pkg),
+                        TextButton.icon(
+                          onPressed: addApp,
+                          icon: const Icon(Icons.add),
+                          label: const Text('添加监听应用'),
+                        ),
                       ],
                     ),
+                  ),
+                  gap(10),
+                  label(
+                    '点添加时读取可启动的应用，仅在本机保存所选项。微信、支付宝以外的应用需逐笔确认。',
+                    size: 13,
+                    color: muted,
                   ),
                   section('记账方式'),
                   panel(
@@ -258,7 +306,7 @@ class _PaymentPageState extends State<PaymentPage> {
                           if (v &&
                               !await confirm(
                                 context,
-                                '明确的收支将记入绑定账户。应用通知可能误判，请定期核对。疑似重复、账户或分类不明时仍需确认。',
+                                '仅微信、支付宝的明确收支可直接入账。其他应用、疑似重复及信息不全的账单仍需确认。',
                                 action: '直接入账',
                               )) {
                             return;
@@ -291,7 +339,7 @@ class _PaymentPageState extends State<PaymentPage> {
                   gap(10),
                   label(
                     s.automatic
-                        ? '优先匹配商户分类，普通收款归入「其他」。请核对实际扣款账户。'
+                        ? '仅限微信、支付宝。请核对实际扣款账户。'
                         : '识别后先加入待确认账单。确认前不影响余额和财报。',
                     size: 13,
                     color: muted,
@@ -301,6 +349,105 @@ class _PaymentPageState extends State<PaymentPage> {
             ),
     );
   }
+}
+
+class _AppPicker extends StatefulWidget {
+  const _AppPicker(this.selected);
+  final Set<String> selected;
+
+  @override
+  State<_AppPicker> createState() => _AppPickerState();
+}
+
+class _AppPickerState extends State<_AppPicker> {
+  Future<Map<String, String>?> load() =>
+      paymentChannel.invokeMapMethod<String, String>('apps');
+  late Future<Map<String, String>?> apps = load();
+  String query = '';
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    child: SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: TextField(
+                decoration: const InputDecoration(
+                  hintText: '搜索应用名称或包名',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (text) =>
+                    setState(() => query = text.trim().toLowerCase()),
+              ),
+            ),
+            Expanded(
+              child: FutureBuilder<Map<String, String>?>(
+                future: apps,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => apps = load()),
+                        child: const Text('读取失败，点此重试'),
+                      ),
+                    );
+                  }
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final results = (snapshot.data ?? {}).entries
+                      .where(
+                        (app) =>
+                            app.value.toLowerCase().contains(query) ||
+                            app.key.toLowerCase().contains(query),
+                      )
+                      .toList();
+                  if (results.isEmpty) {
+                    return Center(child: label('没有找到可启动的应用', color: muted));
+                  }
+                  return ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    itemCount: results.length,
+                    itemBuilder: (context, i) {
+                      final app = results[i];
+                      final active = widget.selected.contains(app.key);
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: bg,
+                          child: label(
+                            app.value.characters.first,
+                            color: action,
+                          ),
+                        ),
+                        title: label(app.value, lines: 1),
+                        subtitle: label(
+                          app.key,
+                          color: muted,
+                          size: 12,
+                          lines: 1,
+                        ),
+                        trailing: active
+                            ? label('已选择', size: 13, color: action)
+                            : const Icon(Icons.chevron_right, color: muted),
+                        onTap: active
+                            ? null
+                            : () => Navigator.pop(context, app),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class PaymentHistory extends StatefulWidget {

@@ -8,8 +8,26 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.text.Collator
 
 class MainActivity : FlutterActivity() {
+    @Suppress("DEPRECATION")
+    private fun launcherApps(): Map<String, String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val order = Collator.getInstance()
+        return packageManager.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .filter { it.enabled && it.packageName != packageName }
+            .distinctBy { it.packageName }
+            .map { app ->
+                val name = runCatching { app.loadLabel(packageManager).toString() }.getOrDefault("")
+                    .lineSequence().first().trim().take(60).ifEmpty { app.packageName }
+                app.packageName to name
+            }
+            .sortedWith { a, b -> order.compare(a.second, b.second) }
+            .toMap()
+    }
+
     private fun granted(): Boolean {
         val component = ComponentName(this, PaymentListener::class.java)
         if (Build.VERSION.SDK_INT >= 27) {
@@ -27,6 +45,13 @@ class MainActivity : FlutterActivity() {
             val prefs = paymentSettings()
             try {
                 when (call.method) {
+                    "apps" -> Thread {
+                        try {
+                            result.success(launcherApps())
+                        } catch (_: Exception) {
+                            result.error("apps", "无法读取应用列表", null)
+                        }
+                    }.start()
                     "access" -> result.success(granted())
                     "open" -> {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
