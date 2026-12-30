@@ -55,6 +55,12 @@ void main() {
     await recordEntry(root, lunch, photo: 'YWJj');
     final other = await shelf.store(id);
     await recordEntry(other, {...lunch, 'amount': 4500}, flow: '转账', target: 2);
+    await shelf.change(0, BookChange.archive);
+    await shelf.change(
+      id,
+      BookChange.archiveYear,
+      (lunch['at'] as String).substring(0, 4),
+    );
     const password = 'test-only-示例口令';
     final name = backupFileName(DateTime(2026, 12, 21, 9, 5, 8));
     expect(name, '小七记-全部账本-2026-12-21T090508.qi');
@@ -133,6 +139,10 @@ void main() {
     expect(reopened.books.last['name'], '旅行计划');
     expect(reopened.books.last['joined'], 1);
     expect(reopened.books.last['budget'], 32100);
+    expect(reopened.firstId, id);
+    expect(await reopened.archives(), hasLength(2));
+    expect(await monthlyTotals(await reopened.store(id)), isEmpty);
+    await reopened.change(0, BookChange.restore);
     final first = await reopened.store(0);
     final reference = (await first.query('receipts')).single['photo'] as String;
     expect(reference, endsWith('.img'));
@@ -151,5 +161,18 @@ void main() {
     expect(await dbFile.exists(), isFalse);
     await moved.rename(dbFile.path);
     expect((await (await reopened.store(0)).query('entries')), hasLength(1));
+    await reopened.change(0, BookChange.delete);
+    expect(await dbFile.exists(), isFalse);
+    final withoutDefault = await File('${dir.path}/remaining.qi').create();
+    await exportAll(
+      reopened,
+      id,
+      password,
+    ).cast<List<int>>().pipe(withoutDefault.openWrite());
+    final remaining = await prepareBackup(withoutDefault.openRead(), password);
+    await remaining.restore(reopened);
+    await reopened.init();
+    expect(reopened.books.single['id'], id);
+    expect((await balances(await reopened.store(id))).first['balance'], -2500);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

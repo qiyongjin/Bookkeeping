@@ -53,6 +53,9 @@ class MainActivity : FlutterActivity() {
                         }
                     }.start()
                     "access" -> result.success(granted())
+                    "stopBook" -> PaymentListener.stopBook(this, (call.arguments as Number).toLong()) { ok ->
+                        if (ok) result.success(null) else result.error("payments", "无法关闭监听", null)
+                    }
                     "open" -> {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         result.success(null)

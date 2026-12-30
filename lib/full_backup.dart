@@ -12,6 +12,7 @@ import 'photos.dart';
 
 RowData _metadata(RowData b) => {
   for (final k in ['id', 'name', 'budget', 'joined']) k: b[k],
+  'archived': b['archived'] ?? 0,
 };
 Uint8List _line(Object value) => utf8.encode('${jsonEncode(value)}\n');
 
@@ -160,7 +161,7 @@ Future<PreparedBackup> prepareBackup(
   try {
     _check(await input.moveNext());
     final header = jsonDecode(input.current) as RowData;
-    _check(header['schema'] == ledgerVersion);
+    _check(header['schema'] == 3 || header['schema'] == ledgerVersion);
     final active = header['active'] as int;
     final generation = randomBytes(16)
         .map((x) => x.toRadixString(16).padLeft(2, '0'))
@@ -176,11 +177,12 @@ Future<PreparedBackup> prepareBackup(
             names.add(name.toLowerCase()),
       );
       _check(item['joined'] is int && [0, 1].contains(item['joined']));
+      _check([0, 1].contains(item['archived'] ?? 0));
       final budget = item['budget'];
       _check(budget == null || (budget is int && budget >= 0));
       books.add({..._metadata(item), 'storage': generation});
     }
-    _check(ids.contains(0) && ids.contains(active));
+    _check(books.any((b) => b['id'] == active && b['archived'] == 0));
     prepared = PreparedBackup._(books, active);
     Stream<List<RowData>> chunks(String table) async* {
       while (await input.moveNext()) {
@@ -199,7 +201,7 @@ Future<PreparedBackup> prepareBackup(
       try {
         await db.transaction((tx) => replaceRows(tx, chunks));
         final summary = (await db.rawQuery(
-          'SELECT count(*) n,max(at) latest,(SELECT count(*) FROM receipts) photos FROM entries',
+          'SELECT count(*) n,max(CASE WHEN archived=0 THEN at END) latest,(SELECT count(*) FROM receipts) photos FROM entries',
         )).single;
         book['last_entry'] = summary['latest'];
         prepared.entries += summary['n'] as int;

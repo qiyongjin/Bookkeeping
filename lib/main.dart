@@ -6,7 +6,6 @@ import 'dart:io';
 import 'payment_page.dart';
 import 'payments.dart';
 
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'reports.dart';
@@ -81,6 +80,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   int pendingPayments = 0;
   String? error;
   int request = 0;
+  int bookRevision = 0;
 
   @override
   void initState() {
@@ -112,7 +112,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       final catalog = BookShelf(root);
       await catalog.init();
       if (!mounted) return;
-      db = await catalog.store(0);
+      bookId = catalog.firstId;
+      db = await catalog.store(bookId);
       shelf = catalog;
       feedback = FeedbackStore.configured(root);
       await refresh();
@@ -144,9 +145,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       await postDue(store, DateTime.now());
       if (Platform.isAndroid) {
         try {
-          final settings = PaymentSettings(shelf);
-          await settings.load();
-          pendingPayments = await PaymentSettings.pending(await settings.store);
+          final pending = await PaymentSettings.pending(store);
+          if (id == request) pendingPayments = pending;
         } catch (_) {
           // 可选的通知服务不可用时，仍允许手动记账。
         }
@@ -161,7 +161,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
         store.query('templates', orderBy: 'due IS NULL, due, id DESC'),
         monthlyTotals(store),
         dailyTotals(store, DateTime.now()),
-        store.rawQuery('SELECT max(at) latest FROM entries'),
+        store.rawQuery('SELECT max(at) latest FROM entries WHERE archived=0'),
         if (filter != null)
           transactions(
             store,
@@ -246,17 +246,72 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> manageBook(int id, BookChange change, String? year) async {
+    if (switching || migrating) return;
+    setState(() => switching = migrating = true);
+    request++;
+    timer?.cancel();
+    String? failure;
+    try {
+      if (Platform.isAndroid &&
+          (change == BookChange.archive || change == BookChange.delete)) {
+        await paymentChannel.invokeMethod<void>('stopBook', id);
+      }
+      await shelf.change(id, change, year);
+      bookRevision++;
+    } catch (_) {
+      failure = '操作未完全成功，请检查账本';
+    }
+    if (!mounted) return;
+    try {
+      if (!shelf.activeBooks.any((b) => b['id'] == bookId)) {
+        bookId = shelf.firstId;
+      }
+      activateBook(bookId, await shelf.store(bookId));
+      migrating = false;
+      await refresh();
+      if (!mounted) return;
+      message(
+        context,
+        failure ??
+            switch (change) {
+              BookChange.archive || BookChange.archiveYear => '已归档',
+              BookChange.restore || BookChange.restoreYear => '已恢复',
+              BookChange.delete => '已删除账本',
+            },
+        success: failure == null,
+      );
+    } catch (_) {
+      error = '账本读取失败';
+    } finally {
+      migrating = false;
+      if (mounted) setState(() => switching = false);
+    }
+  }
+
+  // 切换时清空上一账本的缓存，等新账本加载完成再开放操作。
+  void activateBook(int id, Database store) {
+    db = store;
+    bookId = id;
+    pendingPayments = 0;
+    accountId = null;
+    accounts = [];
+    categories = [];
+    templates = [];
+    groups = [];
+    filtered = [];
+    selectMonth(DateTime.now(), reset: true);
+  }
+
   Future<void> enterBook(int id, int target) async {
     if (switching) return;
+    if (!shelf.activeBooks.any((b) => b['id'] == id)) return;
+    request++;
     setState(() => switching = true);
     try {
       final next = await shelf.store(id);
       if (!mounted) return;
-      db = next;
-      bookId = id;
-      selectMonth(DateTime.now(), reset: true);
-      accountId = null;
-      filtered = [];
+      activateBook(id, next);
       tab = [overview, historyTab, bookAccounts][target];
       await refresh();
     } catch (_) {
@@ -358,11 +413,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     try {
       final selected = await migrate(context, shelf, bookId);
       if (!mounted || selected == null) return;
-      bookId = selected;
-      db = await shelf.store(bookId);
-      accountId = null;
-      filtered = [];
-      selectMonth(DateTime.now(), reset: true);
+      activateBook(selected, await shelf.store(selected));
     } finally {
       migrating = false;
       if (mounted) await refresh();
@@ -480,9 +531,11 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
             child: switch (tab) {
               0 => BooksPage(
+                key: ValueKey(bookRevision),
                 shelf: shelf,
                 activeId: bookId,
                 enter: enterBook,
+                manage: manageBook,
                 refresh: refresh,
                 create: createBook,
               ),
@@ -516,7 +569,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
               ),
               4 => MyPage(
                 payments: Platform.isAndroid
-                    ? () => open(PaymentPage(shelf))
+                    ? () => open(PaymentPage(shelf, bookId: bookId))
                     : null,
                 pendingPayments: pendingPayments,
                 bookName: book['name'] as String,
@@ -989,12 +1042,13 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   }
 
   Future<void> editEntry(RowData row, VoidCallback? onChanged) async {
+    final store = db!;
     try {
       final photo = await receipt(row);
-      if (!mounted) return;
+      if (!mounted || switching || db != store) return;
       await open(
         EntryPage(
-          db: db!,
+          db: store,
           draft: Draft.edit(accounts, categories, row),
           photo: photo,
         ),
@@ -1044,44 +1098,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       amountColor: incoming ? action : ink,
       edit: () => editEntry(r, onChanged),
       remove: () => removeEntry(r, amount, onChanged),
-      onTap: () async {
-        final photo = await receipt(r);
-        if (!mounted) return;
-        final remove = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(amount),
-            scrollable: true,
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(description),
-                if (r['note'] != '') Text(r['note'] as String),
-                for (final item in dimensions.entries)
-                  if (r[item.key] != null)
-                    Text('${item.value}  ${r[item.key]}'),
-                if (photo != null)
-                  Image.memory(
-                    base64Decode(photo),
-                    errorBuilder: (_, _, _) => const Text('无法显示图片'),
-                  ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: label('删除', color: LedgerColors.danger),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('关闭'),
-              ),
-            ],
-          ),
-        );
-        if (remove == true && mounted) await removeEntry(r, amount, onChanged);
-      },
+      onTap: () => editEntry(r, onChanged),
     );
   }
 }

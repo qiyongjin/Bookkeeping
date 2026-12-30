@@ -81,7 +81,18 @@ void main() {
       }),
     );
     await db.close();
+    db = await open(3);
+    final v3 = utf8.encode(
+      jsonEncode({
+        'qingji': 3,
+        for (final t in backupTables) t: await db.query(t),
+      }),
+    );
+    await db.close();
     db = await open(ledgerVersion);
+    expect((await monthlyTotals(db)).single['expense'], 2500);
+    await restoreBook(db, readBook(v3));
+    expect((await db.query('entries')).single['archived'], 0);
     expect((await balances(db)).first['included'], 1);
     await restoreBook(db, readBook(v2));
     expect((await balances(db)).first['balance'], -2500);

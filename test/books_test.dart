@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:bookkeeping/books.dart';
 import 'package:bookkeeping/ledger.dart';
 import 'package:bookkeeping/main.dart';
+import 'package:bookkeeping/payments.dart';
+import 'package:bookkeeping/photos.dart';
 import 'package:bookkeeping/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,95 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'edit_entry_test.dart' show memoryBook, lunch, now;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('同名账户、收支、监听和归档不跨账本，删除最后一本后仍可记账', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    final dir = await Directory.systemTemp.createTemp('book_isolation_');
+    final old = await databaseFactory.getDatabasesPath();
+    await databaseFactory.setDatabasesPath(dir.path);
+    addTearDown(() async {
+      await databaseFactory.setDatabasesPath(old);
+      await dir.delete(recursive: true);
+    });
+    final root = await openLedger();
+    addTearDown(root.close);
+    final shelf = BookShelf(root);
+    await shelf.init();
+    addTearDown(shelf.close);
+    final second = await shelf.create('家用');
+    final other = await shelf.store(second);
+    await recordEntry(root, lunch, photo: 'YWJj');
+    await recordEntry(other, {...lunch, 'amount': 1500}, photo: 'YWJj');
+    await recordEntry(
+      root,
+      {...lunch, 'amount': 2300},
+      entryId: 1,
+      photo: 'YWJj',
+    );
+    expect((await balances(root)).first['balance'], -2300);
+    expect((await balances(other)).first['balance'], -1500);
+    await other.update('accounts', {'name': '家用钱包'}, where: 'id=1');
+    expect((await balances(root)).first['name'], '微信零钱');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var config = '{}';
+    messenger.setMockMethodCallHandler(paymentChannel, (call) async {
+      if (call.method == 'read') return config;
+      config = call.arguments as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(paymentChannel, null));
+    final s = PaymentSettings(shelf)..enabled = true;
+    s.sources.add(paymentApps.keys.first);
+    await s.bind(paymentApps.keys.first, 1);
+    await s.save();
+    final otherSettings = PaymentSettings(shelf, bookId: second);
+    await otherSettings.load(currentOnly: true);
+    expect(otherSettings.otherBook, '总资产');
+    expect(otherSettings.sources, isEmpty);
+    expect(await otherSettings.store, other);
+    expect(await PaymentSettings.initialized(other), isFalse);
+    final year = now.year.toString();
+    await shelf.change(0, BookChange.archiveYear, year);
+    expect(await monthlyTotals(root), isEmpty);
+    expect((await shelf.archives()).single['year'], year);
+    expect((await shelf.compare(now)).map((r) => r['expense']), [0, 1500]);
+    expect((await balances(root)).first['balance'], -2300);
+    await expectLater(deleteEntry(root, 1), throwsFormatException);
+    await expectLater(
+      recordEntry(root, lunch, entryId: 1),
+      throwsFormatException,
+    );
+    await recordEntry(root, lunch);
+    expect((await monthlyTotals(root)).single['expense'], 2500);
+    await shelf.change(0, BookChange.restoreYear, year);
+    expect((await monthlyTotals(root)).single['expense'], 4800);
+    await shelf.change(0, BookChange.archive);
+    expect(shelf.firstId, second);
+    expect((await shelf.compare(now)).single['expense'], 1500);
+    await shelf.change(0, BookChange.restore);
+    final paths = [root.path, other.path];
+    await shelf.change(0, BookChange.delete);
+    expect(await root.query('accounts'), isEmpty);
+    expect(await root.query('entries'), isEmpty);
+    expect(await Directory('${paths.first}.images').list().toList(), isEmpty);
+    expect((await balances(other)).first['name'], '家用钱包');
+    expect((await balances(other)).first['balance'], -1500);
+    await shelf.init();
+    expect(shelf.books.single['id'], second);
+    await shelf.change(second, BookChange.delete);
+    expect(await File(paths.last).exists(), isFalse);
+    expect(await Directory('${paths.last}.images').exists(), isFalse);
+    expect(shelf.firstId, greaterThan(second));
+    await shelf.change(shelf.firstId, BookChange.archive);
+    expect(shelf.activeBooks.length, 1);
+    final fresh = await shelf.store(shelf.firstId);
+    expect((await balances(fresh)).first['balance'], 0);
+    await recordEntry(fresh, lunch);
+    expect((await balances(fresh)).first['balance'], -2500);
+  });
+
   testWidgets('旧账本归类、原位筛选、搜索及恢复', (tester) async {
     final db = (await tester.runAsync(memoryBook))!;
     addTearDown(db.close);
@@ -30,6 +121,7 @@ void main() {
           body: BooksPage(
             shelf: shelf,
             activeId: 0,
+            manage: (_, _, _) async {},
             enter: (id, page) async {
               opened = id;
             },
@@ -182,6 +274,13 @@ void main() {
       await tap(find.text(name));
     }
     expect(find.text('午餐'), findsNothing);
+    await tap(find.text('晚餐'));
+    expect(find.text('保存修改'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.enterText(find.byKey(const Key('amount')), '123.45');
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(find.text('−34.70'), findsOneWidget);
     for (final title in ['晚餐', '+43.00', '−2.00', '¥ 6.30']) {
       expect(find.text(title), findsOneWidget);
     }
@@ -257,6 +356,33 @@ void main() {
     await tap(find.byTooltip('返回'));
     await tap(find.text('切换账本'));
     expect(find.text('新建账本'), findsOneWidget);
+    await tap(find.byTooltip('账本管理').first);
+    await tap(find.text('按年归档'));
+    await tap(find.textContaining('年 · 5 笔'));
+    await tap(find.text('归档'));
+    await tap(find.text('已归档'));
+    await tap(find.text('总资产'));
+    expect(find.text('只读'), findsOneWidget);
+    await tap(find.text('恢复 ${now.year} 年流水'));
+    await tap(find.text('恢复'));
+    expect(find.text('旅行'), findsOneWidget);
+    await tap(find.byTooltip('账本管理').last);
+    await tap(find.text('归档账本'));
+    await tap(find.text('归档'));
+    expect(find.text('旅行'), findsNothing);
+    await tap(find.text('已归档'));
+    await tap(find.text('旅行'));
+    await tap(find.text('恢复账本'));
+    await tap(find.text('恢复'));
+    await tap(find.byTooltip('账本管理').last);
+    await tap(find.text('删除账本'));
+    await tap(find.text('取消'));
+    expect(find.text('旅行'), findsOneWidget);
+    await tap(find.byTooltip('账本管理').last);
+    await tap(find.text('删除账本'));
+    await tap(find.text('删除'));
+    expect(find.text('旅行'), findsNothing);
+    expect((await tester.runAsync(() => db.query('entries')))!, hasLength(5));
     await tester.pumpWidget(const SizedBox.shrink());
     await settle();
   });

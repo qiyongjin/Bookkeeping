@@ -8,8 +8,9 @@ import 'payments.dart';
 import 'ui.dart';
 
 class PaymentPage extends StatefulWidget {
-  const PaymentPage(this.shelf, {super.key});
+  const PaymentPage(this.shelf, {this.bookId, super.key});
   final BookShelf shelf;
+  final int? bookId;
 
   @override
   State<PaymentPage> createState() => _PaymentPageState();
@@ -43,8 +44,8 @@ class _PaymentPageState extends State<PaymentPage> {
   Future<void> reload() async {
     final request = ++revision;
     try {
-      final s = PaymentSettings(widget.shelf);
-      await s.load();
+      final s = PaymentSettings(widget.shelf, bookId: widget.bookId);
+      await s.load(currentOnly: true);
       final db = await s.store;
       final granted =
           await paymentChannel.invokeMethod<bool>('access') ?? false;
@@ -77,6 +78,15 @@ class _PaymentPageState extends State<PaymentPage> {
     setState(() => busy = true);
     try {
       final s = settings!;
+      if (s.otherBook != null &&
+          !await confirm(
+            context,
+            '自动记账正在使用「${s.otherBook}」。切换到「${s.name}」将停止原账本监听，请重新绑定账户。',
+            action: '切换账本',
+          )) {
+        return;
+      }
+      if (!mounted) return;
       await change(s);
       await s.save();
     } catch (_) {
@@ -180,19 +190,6 @@ class _PaymentPageState extends State<PaymentPage> {
     );
   }
 
-  Future<void> selectBook() async {
-    final id = await choose(context, '默认账本', {
-      for (final b in widget.shelf.books) b['id'] as int: b['name'] as String,
-    });
-    if (!mounted || id == null || id == settings!.bookId) return;
-    await update((s) async {
-      s.bookId = id;
-      s.sources.clear();
-      s.enabled = false;
-    });
-    if (mounted) message(context, '请为新账本选择监听应用和账户');
-  }
-
   Future<void> history(bool review) async {
     final s = settings!;
     final db = await s.store;
@@ -282,7 +279,12 @@ class _PaymentPageState extends State<PaymentPage> {
                   panel(
                     Column(
                       children: [
-                        row('默认账本', s.name, selectBook),
+                        ListTile(
+                          title: label('当前账本'),
+                          subtitle: label(s.name, color: action, size: 13),
+                        ),
+                        if (s.otherBook != null)
+                          label('「${s.otherBook}」正在监听', size: 13, color: muted),
                         for (final pkg in s.apps.keys) source(pkg),
                         TextButton.icon(
                           onPressed: addApp,

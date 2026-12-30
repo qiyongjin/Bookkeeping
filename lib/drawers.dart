@@ -97,8 +97,8 @@ class _PickerState extends State<_Picker> {
             )).map((r) => r['name'] as String).toList();
       final used = await db.rawQuery(
         cat
-            ? 'SELECT parent,child,income FROM entries WHERE income=? GROUP BY parent,child ORDER BY max(id) DESC LIMIT 10'
-            : 'SELECT account id FROM entries GROUP BY account ORDER BY max(id) DESC LIMIT 5',
+            ? 'SELECT parent,child,income FROM entries WHERE archived=0 AND income=? GROUP BY parent,child ORDER BY max(id) DESC LIMIT 10'
+            : 'SELECT account id FROM entries WHERE archived=0 GROUP BY account ORDER BY max(id) DESC LIMIT 5',
         cat ? [widget.income] : null,
       );
       if (!mounted) return;

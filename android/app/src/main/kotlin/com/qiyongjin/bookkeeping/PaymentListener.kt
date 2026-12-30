@@ -22,6 +22,18 @@ class PaymentListener : NotificationListenerService() {
         private val worker = Executors.newSingleThreadExecutor()
         private val main = Handler(Looper.getMainLooper())
         internal var notifyApp: ((String) -> Unit)? = null
+
+        fun stopBook(context: Context, id: Long, done: (Boolean) -> Unit) {
+            val prefs = context.paymentSettings()
+            // Wait for any in-flight posting before the ledger is archived or deleted.
+            worker.execute {
+                val ok = runCatching {
+                    val settings = JSONObject(prefs.getString("settings", "{}") ?: "{}")
+                    settings.optLong("book", -1L) != id || prefs.edit().remove("settings").remove("error").commit()
+                }.getOrDefault(false)
+                main.post { done(ok) }
+            }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {

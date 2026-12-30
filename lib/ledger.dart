@@ -130,7 +130,7 @@ Future<void> postDue(Database db, DateTime now) async {
 const dimensions = {'members': '成员', 'projects': '项目', 'merchants': '商家'};
 const flows = ['收支', '转账', '余额', '借入', '借出', '还款', '收款', '代付', '报销'];
 
-const ledgerVersion = 3;
+const ledgerVersion = 4;
 const currencies = {
   'CNY': '人民币',
   'HKD': '港币',
@@ -169,6 +169,11 @@ Future<void> ensureVisibleAccount(DatabaseExecutor db) async {
 }
 
 Future<void> upgradeLedger(Database db, int old, int version) async {
+  if (old < 4 && version >= 4) {
+    await db.execute(
+      'ALTER TABLE entries ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))',
+    );
+  }
   if (old < 3 && version >= 3) {
     await db.execute("""CREATE TABLE account_options(
  account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -207,6 +212,7 @@ Future<List<RowData>> monthlyTotals(DatabaseExecutor db) => db.rawQuery("""
    sum(CASE WHEN e.income=1 AND coalesce(i.flow,'收支')='收支' THEN e.amount ELSE 0 END) AS income,
    sum(CASE WHEN e.income=0 AND coalesce(i.flow,'收支')='收支' THEN e.amount ELSE 0 END) AS expense
  FROM entries e LEFT JOIN entry_info i ON i.entry=e.id
+ WHERE e.archived=0
  GROUP BY ym ORDER BY ym DESC
 """);
 
@@ -215,6 +221,7 @@ Future<List<RowData>> transactions(
   DateTime from,
   DateTime until, {
   int? accountId,
+  bool? archived = false,
 }) => db.rawQuery(
   """
  SELECT e.*,coalesce(i.flow,'收支') flow,i.target,i.members,i.projects,i.merchants,
@@ -224,12 +231,14 @@ Future<List<RowData>> transactions(
  LEFT JOIN receipts r ON e.id=r.entry
  LEFT JOIN categories root ON root.income=e.income AND root.parent=e.parent AND root.child=''
  WHERE e.at>=? AND e.at<?
+ ${archived == null ? '' : 'AND e.archived=?'}
  ${accountId == null ? '' : 'AND (e.account=? OR i.target=?)'}
  ORDER BY e.at DESC,e.id DESC
  """,
   [
     from.toIso8601String(),
     until.toIso8601String(),
+    if (archived != null) archived ? 1 : 0,
     if (accountId != null) ...[accountId, accountId],
   ],
 );
@@ -282,7 +291,7 @@ Future<void> recordEntry(
         final saved = await tx.update(
           'entries',
           row,
-          where: 'id=?',
+          where: 'id=? AND archived=0',
           whereArgs: [id],
         );
         if (saved != 1) throw const FormatException('账单已不存在');

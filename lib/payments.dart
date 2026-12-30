@@ -17,9 +17,10 @@ final paymentRevision = ValueNotifier(0);
 
 /// 同一台手机只监听一个目标账本。账户绑定与待确认记录留在该账本。
 class PaymentSettings {
-  PaymentSettings(this.shelf);
+  PaymentSettings(this.shelf, {int? bookId}) : bookId = bookId ?? shelf.firstId;
   final BookShelf shelf;
-  int bookId = 0;
+  int bookId;
+  String? otherBook;
   bool enabled = false, automatic = false, income = true, expense = true;
   final sources = <String>{};
   final apps = {...paymentApps};
@@ -28,14 +29,19 @@ class PaymentSettings {
   String get name =>
       shelf.books.firstWhere((b) => b['id'] == bookId)['name'] as String;
 
-  Future<void> load() async {
+  Future<void> load({bool currentOnly = false}) async {
     final data = jsonDecode(
       await paymentChannel.invokeMethod<String>('read') ?? '{}',
     ) as RowData;
     final id = data['book'];
     if (id is! int) return;
-    if (!shelf.books.any((b) => b['id'] == id)) {
+    final target = shelf.activeBooks.where((b) => b['id'] == id).firstOrNull;
+    if (target == null) {
       await paymentChannel.invokeMethod<void>('write', '{}');
+      return;
+    }
+    if (currentOnly && id != bookId) {
+      if (data['enabled'] == true) otherBook = target['name'] as String;
       return;
     }
     bookId = id;

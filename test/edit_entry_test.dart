@@ -164,8 +164,8 @@ void main() {
     await settle();
     await tester.tap(find.byTooltip('查看流水'));
     await settle();
-    await swipe();
-    await tap('编辑');
+    await tap('午餐');
+    expect(find.byType(AlertDialog), findsNothing);
     final input = find.byKey(const Key('amount'));
     expect(tester.widget<TextField>(input).controller!.text, '25.00');
     for (final name in ['工作午餐', '小林', '食堂', '工作日', '餐饮 / 午餐', '微信零钱', '保存修改']) {

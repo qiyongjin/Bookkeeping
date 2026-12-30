@@ -22,7 +22,7 @@ const backupTables = [
 const backupLimit = 20 * 1024 * 1024;
 
 Future<Uint8List> exportBook(Database db) => db.transaction((tx) async {
-  final data = <String, Object>{'qingji': 3};
+  final data = <String, Object>{'qingji': ledgerVersion};
   for (final table in backupTables) {
     final rows = await tx.query(table, orderBy: 'rowid');
     data[table] = table != 'receipts'
@@ -44,7 +44,7 @@ void _check(bool valid) {
 Map<String, List<RowData>> readBook(Uint8List bytes) {
   _check(bytes.length <= backupLimit);
   final data = jsonDecode(utf8.decode(bytes)) as RowData;
-  _check([1, 2, 3].contains(data['qingji']));
+  _check([1, 2, 3, 4].contains(data['qingji']));
   if (data['qingji'] == 2) data['account_options'] = [];
   if (data['qingji'] == 1) {
     for (final t in backupTables.skip(_v1.length)) {
@@ -129,7 +129,9 @@ Future<void> replaceRows(
     final columns = await tx.rawQuery('PRAGMA table_info($t)');
     await for (final rows in chunks(t)) {
       final batch = tx.batch();
-      for (final row in rows) {
+      for (final input in rows) {
+        final row = t == 'entries' ? {'archived': 0, ...input} : input;
+        if (t == 'entries') _check([0, 1].contains(row['archived']));
         _check(columns.length == row.length);
         for (final col in columns) {
           final key = col['name'] as String;

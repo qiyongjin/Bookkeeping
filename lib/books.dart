@@ -1,9 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'backup.dart';
 import 'ledger.dart';
+import 'photos.dart';
+import 'schedule.dart';
 import 'theme.dart';
 import 'ui.dart';
+
+enum BookChange { archive, restore, delete, archiveYear, restoreYear }
 
 /// 旧账本仍在 qingji.db。目录只记录名称和设置，其他账本各用一个文件。
 class BookShelf {
@@ -11,6 +16,8 @@ class BookShelf {
   final Database root;
   final _stores = <int, Future<Database>>{};
   List<RowData> books = [];
+  Iterable<RowData> get activeBooks => books.where((b) => b['archived'] != 1);
+  int get firstId => activeBooks.first['id'] as int;
   Future<void> init() async {
     await root.execute(
       '''CREATE TABLE IF NOT EXISTS local_books(
@@ -26,10 +33,14 @@ class BookShelf {
     if (!columns.any((c) => c['name'] == 'storage')) {
       await root.execute('ALTER TABLE local_books ADD COLUMN storage TEXT');
     }
-    await root.insert('local_books', {
-      'id': 0,
-      'name': '总资产',
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    if (!columns.any((c) => c['name'] == 'archived')) {
+      await root.execute(
+        'ALTER TABLE local_books ADD COLUMN archived INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    await root.execute(
+      "INSERT INTO local_books(id,name) SELECT 0,'总资产' WHERE NOT EXISTS (SELECT 1 FROM local_books)",
+    );
     await read();
   }
 
@@ -84,12 +95,130 @@ class BookShelf {
     await read();
   }
 
+  Future<List<RowData>> years(int id, {bool archived = false}) async {
+    final db = await store(id);
+    return db.rawQuery(
+      '''SELECT substr(at,1,4) year,count(*) total FROM entries
+        WHERE archived=? GROUP BY year ORDER BY year DESC''',
+      [archived ? 1 : 0],
+    );
+  }
+
+  Future<List<RowData>> archives() async {
+    final rows = <RowData>[];
+    for (final b in books) {
+      if (b['archived'] == 1) {
+        rows.add(b);
+      } else {
+        for (final year in await years(b['id'] as int, archived: true)) {
+          rows.add({...b, ...year});
+        }
+      }
+    }
+    return rows;
+  }
+
+  Future<void> change(int id, BookChange change, [String? year]) async {
+    final book = books.singleWhere((b) => b['id'] == id);
+    final archived = book['archived'] == 1;
+    if (change == BookChange.archiveYear || change == BookChange.restoreYear) {
+      if (archived || year == null || !RegExp(r'^\d{4}$').hasMatch(year)) {
+        throw const FormatException('请选择有效年份');
+      }
+      final db = await store(id);
+      final flag = change == BookChange.archiveYear ? 1 : 0;
+      await db.update(
+        'entries',
+        {'archived': flag},
+        where: 'archived=? AND substr(at,1,4)=?',
+        whereArgs: [1 - flag, year],
+      );
+      final latest = (await db.rawQuery(
+        'SELECT max(at) latest FROM entries WHERE archived=0',
+      )).single;
+      await update(id, {'last_entry': latest['latest']});
+      return;
+    }
+    if (change == BookChange.restore) {
+      if (!archived) return;
+      // 恢复时跳过归档期间的定时任务。
+      final db = await store(id);
+      final now = DateTime.now();
+      await db.transaction((tx) async {
+        for (final row in await tx.query(
+          'templates',
+          where: 'due<=?',
+          whereArgs: [now.toIso8601String()],
+        )) {
+          final next = nextTime(
+            Repeat.values.byName(row['rule'] as String),
+            parseDate(row['start'])!,
+            now,
+            parseDate(row['until']),
+          );
+          await tx.update(
+            'templates',
+            {'due': next?.toIso8601String()},
+            where: 'id=?',
+            whereArgs: [row['id']],
+          );
+        }
+      });
+      await update(id, {'archived': 0});
+      return;
+    }
+    final deleting = change == BookChange.delete;
+    final path = storagePath(book);
+    if (deleting && path != null) {
+      final pending = _stores.remove(id);
+      if (pending != null) await (await pending).close();
+    }
+    await root.transaction((tx) async {
+      if (deleting) {
+        // 旧版总资产与目录、反馈共用数据库，不能删除整个文件。
+        if (path == null) await clearLedger(tx);
+        await tx.delete('local_books', where: 'id=?', whereArgs: [id]);
+      } else {
+        await tx.update(
+          'local_books',
+          {'archived': 1},
+          where: 'id=?',
+          whereArgs: [id],
+        );
+      }
+      if ((await tx.query(
+        'local_books',
+        where: 'archived=0',
+        limit: 1,
+      )).isEmpty) {
+        final names = (await tx.query('local_books'))
+            .map((b) => b['name'])
+            .toSet();
+        var name = '日常账本';
+        for (var n = 2; names.contains(name); n++) {
+          name = '日常账本 $n';
+        }
+        await tx.insert('local_books', {'name': name});
+      }
+    });
+    await read();
+    if (!deleting) return;
+    if (path == null) {
+      await cleanPhotos(root);
+    } else {
+      await deleteDatabase(path);
+      await deletePhotoFolder(path);
+    }
+  }
+
   Future<void> refreshBooks() async {
-    for (final book in books) {
+    for (final book in activeBooks) {
       final id = book['id'] as int;
       final db = await store(id);
       await postDue(db, DateTime.now());
-      final row = await db.rawQuery('SELECT max(at) latest FROM entries');
+      final row = await db.rawQuery(
+        'SELECT max(at) latest FROM entries WHERE archived=0',
+      );
       final last = row.single['latest'];
       if (book['last_entry'] != last) {
         await update(id, {'last_entry': last});
@@ -99,7 +228,7 @@ class BookShelf {
 
   Future<List<RowData>> compare(DateTime month) async {
     final rows = <RowData>[];
-    for (final book in books) {
+    for (final book in activeBooks) {
       final db = await store(book['id'] as int);
       await postDue(db, DateTime.now());
       final result = await db.rawQuery(
@@ -107,7 +236,7 @@ class BookShelf {
        coalesce(sum(CASE WHEN income=1 THEN amount ELSE 0 END),0) AS income,
        coalesce(sum(CASE WHEN income=0 THEN amount ELSE 0 END),0) AS expense
        FROM entries e LEFT JOIN entry_info i ON e.id=i.entry
-       WHERE e.at>=? AND e.at<? AND coalesce(i.flow,'收支')='收支' ''',
+       WHERE e.archived=0 AND e.at>=? AND e.at<? AND coalesce(i.flow,'收支')='收支' ''',
         [
           DateTime(month.year, month.month).toIso8601String(),
           DateTime(month.year, month.month + 1).toIso8601String(),
@@ -160,12 +289,14 @@ class BooksPage extends StatefulWidget {
     required this.shelf,
     required this.activeId,
     required this.enter,
+    required this.manage,
     required this.refresh,
     required this.create,
   });
   final BookShelf shelf;
   final int activeId;
   final Future<void> Function(int id, int page) enter;
+  final Future<void> Function(int id, BookChange change, String? year) manage;
   final Future<void> Function() refresh, create;
   @override
   State<BooksPage> createState() => _BooksPageState();
@@ -174,31 +305,131 @@ class BooksPage extends StatefulWidget {
 class _BooksPageState extends State<BooksPage> {
   String query = '';
   int index = 0;
+  Future<List<RowData>>? archives;
+  void select(int i) => setState(() {
+    index = i;
+    if (i == 3) archives = widget.shelf.archives();
+  });
+
+  Future<void> change(RowData book, BookChange operation) async {
+    final name = book['name'] as String;
+    final id = book['id'] as int;
+    var year = book['year'] as String?;
+    if (operation == BookChange.archiveYear) {
+      final years = await widget.shelf.years(id);
+      if (!mounted) return;
+      if (years.isEmpty) {
+        message(context, '暂无可归档的流水');
+        return;
+      }
+      year = await choose(context, '选择年份', {
+        for (final row in years)
+          row['year'] as String: "${row['year']} 年 · ${row['total']} 笔",
+      });
+      if (year == null || !mounted) return;
+    }
+    final fallback =
+        book['archived'] != 1 && widget.shelf.activeBooks.length == 1
+        ? '将自动新建空白账本。'
+        : '';
+    final (action, detail) = switch (operation) {
+      BookChange.archive => ('归档', '「$name」将暂停定时和自动记账，可在「已归档」中恢复。$fallback'),
+      BookChange.restore => ('恢复', '恢复「$name」。归档期间的定时任务不补记，通知监听需重新开启。'),
+      BookChange.archiveYear => (
+        '归档',
+        '「$name」$year 年现有流水将移出日常列表和财报。账户余额不变，随时可恢复。',
+      ),
+      BookChange.restoreYear => ('恢复', '将 $year 年归档流水放回「$name」，账户余额不变。'),
+      BookChange.delete => (
+        '删除',
+        '永久删除「$name」及其账户、所有年份的流水、图片和模板，无法撤销。建议先备份。$fallback',
+      ),
+    };
+    if (await confirm(context, detail, action: action) && mounted) {
+      await widget.manage(id, operation, year);
+    }
+  }
+
+  Future<void> viewArchive(RowData book) async {
+    try {
+      final db = await widget.shelf.store(book['id'] as int);
+      if (!mounted) return;
+      final operation = await Navigator.push<BookChange>(
+        context,
+        MaterialPageRoute(builder: (_) => _ArchivePage(book, db)),
+      );
+      if (operation != null && mounted) await change(book, operation);
+    } catch (_) {
+      if (mounted) message(context, '归档读取失败');
+    }
+  }
+
   Future<void> menu(RowData book) async {
     final joined = book['joined'] == 1;
-    final action = await choose(context, book['name'] as String, {
-      0: '查看账本',
-      1: '账本流水',
-      2: '账户管理',
-      3: joined ? '标为「我创建」' : '标为「我参与」',
-    });
+    final action = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: label(book['name'] as String, bold: true, size: 18),
+            ),
+            for (final (i, item) in [
+              (Icons.menu_book_outlined, '查看账本'),
+              (Icons.receipt_long_outlined, '账本流水'),
+              (Icons.account_balance_wallet_outlined, '账户管理'),
+              (Icons.people_outline, joined ? '标为「我创建」' : '标为「我参与」'),
+              (Icons.calendar_month_outlined, '按年归档'),
+              (Icons.archive_outlined, '归档账本'),
+              (Icons.delete_outline, '删除账本'),
+            ].indexed)
+              ListTile(
+                leading: Icon(
+                  item.$1,
+                  color: i == 6 ? LedgerColors.danger : muted,
+                ),
+                title: label(
+                  item.$2,
+                  color: i == 6 ? LedgerColors.danger : ink,
+                ),
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+          ],
+        ),
+      ),
+    );
     if (action == null || !mounted) return;
     final id = book['id'] as int;
-    if (action != 3) {
+    if (action < 3) {
       await widget.enter(id, action);
       return;
     }
     try {
+      if (action >= 4) {
+        await change(
+          book,
+          [
+            BookChange.archiveYear,
+            BookChange.archive,
+            BookChange.delete,
+          ][action - 4],
+        );
+        return;
+      }
       await widget.shelf.update(id, {'joined': joined ? 0 : 1});
       if (mounted) setState(() {});
-    } on DatabaseException {
-      if (mounted) message(context, '账本归类失败，请重试');
+    } catch (_) {
+      if (mounted) message(context, '账本操作失败，请重试');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final books = widget.shelf.books.where(
+    final books = widget.shelf.activeBooks.where(
       (b) => switch (index) {
         1 => b['joined'] != 1,
         2 => b['joined'] == 1,
@@ -244,77 +475,141 @@ class _BooksPageState extends State<BooksPage> {
           ],
         ),
         gap(8),
-        Row(
-          children: [
-            Expanded(
-              child: sectionTabs(
-                ['全部', '我创建', '我参与'],
-                index,
-                (i) => setState(() => index = i),
-              ),
+        sectionTabs(['全部', '我创建', '我参与', '已归档'], index, select),
+        if (index == 3)
+          Expanded(
+            child: FutureBuilder<List<RowData>>(
+              future: archives,
+              builder: (_, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: TextButton(
+                      onPressed: () => select(3),
+                      child: const Text('读取失败，重试'),
+                    ),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final list = snapshot.requireData.where(
+                  (b) => "${b['name']}${b['year'] ?? ''}"
+                      .toLowerCase()
+                      .contains(query),
+                );
+                if (list.isEmpty) {
+                  return Center(
+                    child: label(
+                      query.isEmpty ? '暂无归档' : '没有匹配的归档',
+                      color: muted,
+                    ),
+                  );
+                }
+                return ListView(
+                  children: [
+                    gap(12),
+                    for (final b in list)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: panel(
+                          ListTile(
+                            leading: Icon(
+                              b['year'] == null
+                                  ? Icons.archive_outlined
+                                  : Icons.calendar_month_outlined,
+                              color: action,
+                            ),
+                            title: label(
+                              b['name'] as String,
+                              bold: true,
+                              lines: 1,
+                            ),
+                            subtitle: label(
+                              b['year'] == null
+                                  ? '整本归档'
+                                  : "${b['year']} 年 · ${b['total']} 笔",
+                              color: muted,
+                              size: 13,
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              color: muted,
+                            ),
+                            onTap: () => viewArchive(b),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
-            TextButton(
-              onPressed: () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(builder: (_) => BookComparison(widget.shelf)),
-              ),
-              child: const Text('跨账本报表'),
-            ),
-          ],
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: () async {
-              try {
-                await widget.shelf.refreshBooks();
-                if (mounted) await widget.refresh();
-              } catch (_) {
-                if (context.mounted) message(context, '账本刷新失败');
-              }
-            },
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              children: [
-                gap(18),
-                Center(child: label('下拉刷新全部账本', color: muted, size: 12)),
-                gap(18),
-                if (items.isEmpty)
+          )
+        else
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () async {
+                try {
+                  await widget.shelf.refreshBooks();
+                  if (mounted) await widget.refresh();
+                } catch (_) {
+                  if (context.mounted) message(context, '账本刷新失败');
+                }
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      label('下拉刷新全部账本', color: muted, size: 12),
+                      TextButton(
+                        onPressed: () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => BookComparison(widget.shelf),
+                          ),
+                        ),
+                        child: const Text('跨账本报表'),
+                      ),
+                    ],
+                  ),
+                  if (items.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Center(
+                        child: label(
+                          emptyText,
+                          color: LedgerColors.emptyText,
+                          size: 14,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final b in items)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: panel(bookRow(b)),
+                      ),
                   Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Center(
-                      child: label(
-                        emptyText,
-                        color: LedgerColors.emptyText,
-                        size: 14,
+                    padding: const EdgeInsets.fromLTRB(18, 22, 18, 30),
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: blue.withValues(alpha: .1),
+                        foregroundColor: action,
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: widget.create,
+                      icon: const Icon(Icons.add_circle_outline, size: 19),
+                      label: const Text(
+                        '新建账本',
+                        style: TextStyle(fontFamily: 'Roboto', fontSize: 15),
                       ),
                     ),
-                  )
-                else
-                  for (final b in items)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: panel(bookRow(b)),
-                    ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 22, 18, 30),
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: blue.withValues(alpha: .1),
-                      foregroundColor: action,
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    onPressed: widget.create,
-                    icon: const Icon(Icons.add_circle_outline, size: 19),
-                    label: const Text(
-                      '新建账本',
-                      style: TextStyle(fontFamily: 'Roboto', fontSize: 15),
-                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -371,6 +666,93 @@ class _BooksPageState extends State<BooksPage> {
       ),
     );
   }
+}
+
+class _ArchivePage extends StatefulWidget {
+  const _ArchivePage(this.book, this.db);
+  final RowData book;
+  final Database db;
+  @override
+  State<_ArchivePage> createState() => _ArchivePageState();
+}
+
+class _ArchivePageState extends State<_ArchivePage> {
+  late final year = int.tryParse("${widget.book['year']}");
+  late final rows = transactions(
+    widget.db,
+    DateTime(year ?? 1),
+    DateTime(year == null ? 9999 : year! + 1),
+    archived: year == null ? null : true,
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text("${widget.book['name']}", overflow: TextOverflow.ellipsis),
+      actions: [
+        if (year == null)
+          IconButton(
+            tooltip: '删除账本',
+            icon: const Icon(Icons.delete_outline, color: LedgerColors.danger),
+            onPressed: () => Navigator.pop(context, BookChange.delete),
+          ),
+      ],
+    ),
+    body: FutureBuilder<List<RowData>>(
+      future: rows,
+      builder: (_, snap) {
+        if (snap.hasError) return Center(child: label('流水读取失败'));
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final list = snap.requireData;
+        return ListView.builder(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          itemCount: list.length + 1,
+          itemBuilder: (_, i) {
+            if (i == 0) {
+              return section(
+                "${year == null ? '整本归档' : '$year 年归档'} · ${list.length} 笔",
+                label('只读', color: muted, size: 13),
+              );
+            }
+            final row = list[i - 1];
+            final sign = row['target'] != null
+                ? '↔ '
+                : row['income'] == 1
+                ? '+'
+                : '−';
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: categoryBadge(categoryKey(row)),
+              title: label(
+                (row['child'] == '' ? row['parent'] : row['child']) as String,
+                lines: 1,
+              ),
+              subtitle: label(
+                "${date(parseDate(row['at'])!)} · ${row['accountName']}${row['targetName'] == null ? '' : ' → ${row['targetName']}'}",
+                size: 12,
+                color: muted,
+              ),
+              trailing: label('$sign${money(row['amount'] as int)}'),
+            );
+          },
+        );
+      },
+    ),
+    bottomNavigationBar: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: button(
+          year == null ? '恢复账本' : '恢复 $year 年流水',
+          () => Navigator.pop(
+            context,
+            year == null ? BookChange.restore : BookChange.restoreYear,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class BookComparison extends StatefulWidget {

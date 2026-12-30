@@ -17,7 +17,7 @@ Future<List<RowData>> dailyTotals(Database db, DateTime now) {
     sum(CASE WHEN income=1 THEN amount ELSE 0 END) income,
     sum(CASE WHEN income=0 THEN amount ELSE 0 END) expense
     FROM entries e LEFT JOIN entry_info i ON e.id=i.entry
-    WHERE e.at>=? AND e.at<? AND coalesce(i.flow,'收支')='收支'
+    WHERE e.archived=0 AND e.at>=? AND e.at<? AND coalesce(i.flow,'收支')='收支'
     GROUP BY day''',
     [
       date(monday.isBefore(year) ? monday : year),

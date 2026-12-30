@@ -53,7 +53,12 @@ Future<String?> receiptName(DatabaseExecutor db, int id) async {
 Future<void> deleteEntry(Database db, int id) async {
   final old = await db.transaction((tx) async {
     final name = await receiptName(tx, id);
-    await tx.delete('entries', where: 'id=?', whereArgs: [id]);
+    final removed = await tx.delete(
+      'entries',
+      where: 'id=? AND archived=0',
+      whereArgs: [id],
+    );
+    if (removed != 1) throw const FormatException('流水已归档或不存在');
     return name;
   });
   await removePhoto(db, old);
