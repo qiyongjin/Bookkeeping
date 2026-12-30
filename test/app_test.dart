@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'legacy_book.dart';
+
 void main() {
   testWidgets('手动收支、分类、模板、定时与分组', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -22,6 +24,7 @@ void main() {
     );
     expect(db, isNotNull);
     addTearDown(db!.close);
+    await tester.runAsync(() => seedLegacyBook(db));
     Future<void> settle() async {
       await tester.pump();
       for (int i = 0; i < 6; i++) {

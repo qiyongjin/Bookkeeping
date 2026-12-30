@@ -17,7 +17,8 @@ final paymentRevision = ValueNotifier(0);
 
 /// 同一台手机只监听一个目标账本。账户绑定与待确认记录留在该账本。
 class PaymentSettings {
-  PaymentSettings(this.shelf, {int? bookId}) : bookId = bookId ?? shelf.firstId;
+  PaymentSettings(this.shelf, {int? bookId})
+    : bookId = bookId ?? shelf.firstId ?? (throw StateError('请先选择账本'));
   final BookShelf shelf;
   int bookId;
   String? otherBook;

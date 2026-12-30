@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'legacy_book.dart';
+
 Future<Database> fresh() => databaseFactoryFfi.openDatabase(
   inMemoryDatabasePath,
   options: OpenDatabaseOptions(
@@ -41,6 +43,7 @@ void main() {
   testWidgets('按需读取应用，搜索、选账户、停用和移除', (tester) async {
     final db = (await tester.runAsync(fresh))!;
     addTearDown(db.close);
+    await tester.runAsync(() => seedLegacyBook(db));
     final shelf = BookShelf(db);
     await tester.runAsync(shelf.init);
     final messenger =
@@ -117,6 +120,7 @@ void main() {
   test('监听默认关闭，绑定失效后不复用账户编号，导入时重置', () async {
     final db = await fresh();
     addTearDown(db.close);
+    await seedLegacyBook(db);
     final shelf = BookShelf(db);
     await shelf.init();
     var config = '{}';

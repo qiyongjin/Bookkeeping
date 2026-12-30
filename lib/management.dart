@@ -329,7 +329,7 @@ class MyPage extends StatelessWidget {
     required this.feedback,
     required this.categories,
   });
-  final String bookName;
+  final String? bookName;
   final VoidCallback? payments;
   final int pendingPayments;
   final VoidCallback switchBook, manage, migrate, categories, feedback;
@@ -382,7 +382,7 @@ class MyPage extends StatelessWidget {
                   children: [
                     label('当前账本', size: 12),
                     gap(4),
-                    label(bookName, size: 20, bold: true, lines: 1),
+                    label(bookName ?? '暂无账本', size: 20, bold: true, lines: 1),
                   ],
                 ),
               ),
@@ -396,7 +396,11 @@ class MyPage extends StatelessWidget {
                   color: paper,
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: label('切换账本', size: 13, color: action),
+                child: label(
+                  bookName == null ? '新建账本' : '切换账本',
+                  size: 13,
+                  color: action,
+                ),
               ),
             ],
           ),
@@ -409,16 +413,18 @@ class MyPage extends StatelessWidget {
       panel(
         Column(
           children: [
-            item('creditcard', '账户管理', '账户与分组', manage, bg),
-            const Divider(height: 1, indent: 68, endIndent: 16),
-            item(
-              'layers',
-              '分类管理',
-              '收入与支出分类',
-              categories,
-              lilac.withValues(alpha: .2),
-            ),
-            const Divider(height: 1, indent: 68, endIndent: 16),
+            if (bookName != null) ...[
+              item('creditcard', '账户管理', '账户与分组', manage, bg),
+              const Divider(height: 1, indent: 68, endIndent: 16),
+              item(
+                'layers',
+                '分类管理',
+                '收入与支出分类',
+                categories,
+                lilac.withValues(alpha: .2),
+              ),
+              const Divider(height: 1, indent: 68, endIndent: 16),
+            ],
             if (payments != null) ...[
               item(
                 'clock',

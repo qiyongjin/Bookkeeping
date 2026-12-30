@@ -58,16 +58,13 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       bookAccounts = 7,
       accountTab = 8,
       myAccounts = 9;
-  int tab = 0, bookId = 0, accountOrigin = bookAccounts;
-  int? accountId;
+  int tab = 0, accountOrigin = bookAccounts;
+  int? bookId, accountId;
   late final BookShelf shelf;
   late final Future<FeedbackStore> feedback;
-  bool switching = false, migrating = false;
+  bool ready = false, switching = false, migrating = false;
   List<RowData> daily = [], filtered = [];
-  RowData get book => shelf.books.firstWhere(
-    (r) => r['id'] == bookId,
-    orElse: () => shelf.books.first,
-  );
+  RowData get book => shelf.activeBooks.firstWhere((r) => r['id'] == bookId);
   RowData get account => accounts.firstWhere((r) => r['id'] == accountId);
   DateTime month = DateTime.now();
   List<RowData> accounts = [], templates = [], categories = [];
@@ -112,11 +109,20 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       final catalog = BookShelf(root);
       await catalog.init();
       if (!mounted) return;
-      bookId = catalog.firstId;
-      db = await catalog.store(bookId);
+      final initial = catalog.firstId;
+      db = initial == null ? null : await catalog.store(initial);
+      if (!mounted) {
+        await catalog.close();
+        return;
+      }
+      bookId = initial;
       shelf = catalog;
       feedback = FeedbackStore.configured(root);
-      await refresh();
+      setState(() {
+        ready = true;
+        error = null;
+      });
+      if (initial != null) await refresh();
       final store = await feedback;
       if (mounted) store.installation.ignore();
     } catch (_) {
@@ -128,7 +134,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   void dispose() {
     if (Platform.isAndroid) paymentChannel.setMethodCallHandler(null);
     stopMovements();
-    if (db != null) unawaited(shelf.close());
+    if (ready) unawaited(shelf.close());
     listener.dispose();
     timer?.cancel();
     super.dispose();
@@ -140,7 +146,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     final id = ++request;
     timer?.cancel();
     try {
-      final active = bookId;
+      final active = bookId!;
       final filter = tab == accountTab ? accountId : null;
       await postDue(store, DateTime.now());
       if (Platform.isAndroid) {
@@ -264,10 +270,10 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     }
     if (!mounted) return;
     try {
-      if (!shelf.activeBooks.any((b) => b['id'] == bookId)) {
-        bookId = shelf.firstId;
-      }
-      activateBook(bookId, await shelf.store(bookId));
+      final current = shelf.activeBooks.any((b) => b['id'] == bookId)
+          ? bookId
+          : shelf.firstId;
+      await activateBook(current);
       migrating = false;
       await refresh();
       if (!mounted) return;
@@ -290,9 +296,12 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
   }
 
   // 切换时清空上一账本的缓存，等新账本加载完成再开放操作。
-  void activateBook(int id, Database store) {
+  Future<void> activateBook(int? id) async {
+    final store = id == null ? null : await shelf.store(id);
+    if (!mounted) return;
     db = store;
     bookId = id;
+    if (id == null) tab = 0;
     pendingPayments = 0;
     accountId = null;
     accounts = [];
@@ -300,6 +309,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     templates = [];
     groups = [];
     filtered = [];
+    daily = [];
+    months = {};
     selectMonth(DateTime.now(), reset: true);
   }
 
@@ -309,9 +320,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     request++;
     setState(() => switching = true);
     try {
-      final next = await shelf.store(id);
+      await activateBook(id);
       if (!mounted) return;
-      activateBook(id, next);
       tab = [overview, historyTab, bookAccounts][target];
       await refresh();
     } catch (_) {
@@ -352,7 +362,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
 
   Future<void> setBudget(int? value) async {
     try {
-      await shelf.update(bookId, {'budget': value});
+      await shelf.update(bookId!, {'budget': value});
       if (mounted) setState(() {});
     } on DatabaseException {
       if (mounted) message(context, '预算保存失败');
@@ -413,7 +423,8 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
     try {
       final selected = await migrate(context, shelf, bookId);
       if (!mounted || selected == null) return;
-      activateBook(selected, await shelf.store(selected));
+      await activateBook(selected.active);
+      if (mounted) setState(() => bookRevision++);
     } finally {
       migrating = false;
       if (mounted) await refresh();
@@ -440,13 +451,13 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
       return Scaffold(
         body: Center(
           child: TextButton(
-            onPressed: db == null ? initialize : refresh,
+            onPressed: !ready ? initialize : refresh,
             child: Text('$error，点击重试'),
           ),
         ),
       );
     }
-    if (accounts.isEmpty || switching) {
+    if (!ready || switching || (bookId != null && accounts.isEmpty)) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final heading = switch (tab) {
@@ -503,7 +514,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                         size: 14,
                       ),
                     )
-                  else if (tab != 4)
+                  else if (tab != 4 && bookId != null)
                     IconButton.outlined(
                       tooltip: tab == accountTab ? '记一笔' : '新建',
                       onPressed: () {
@@ -546,7 +557,7 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                 setBudget: setBudget,
                 accounts: () => goTab(bookAccounts),
                 reports: () => goTab(1),
-                details: () => enterBook(bookId, 1),
+                details: () => enterBook(bookId!, 1),
               ),
               accountTab => accountHistory(),
               1 => Reports(
@@ -568,12 +579,12 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                 record: entry,
               ),
               4 => MyPage(
-                payments: Platform.isAndroid
+                payments: Platform.isAndroid && bookId != null
                     ? () => open(PaymentPage(shelf, bookId: bookId))
                     : null,
                 pendingPayments: pendingPayments,
-                bookName: book['name'] as String,
-                switchBook: () => goTab(0),
+                bookName: bookId == null ? null : book['name'] as String,
+                switchBook: bookId == null ? createBook : () => goTab(0),
                 manage: () => goTab(myAccounts),
                 categories: () async {
                   await pickItem(
@@ -631,7 +642,14 @@ class _HomeState extends State<Home> with TickerProviderStateMixin {
                                   Colors.transparent,
                                 ),
                                 onTap: () {
-                                  if (i == 2) {
+                                  if (bookId == null && i != 0 && i != 4) {
+                                    if (i == 2) {
+                                      createBook();
+                                    } else {
+                                      goTab(0);
+                                      message(context, '请先新建或恢复账本');
+                                    }
+                                  } else if (i == 2) {
                                     entry();
                                   } else {
                                     goTab(i);

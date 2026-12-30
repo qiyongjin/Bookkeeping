@@ -11,9 +11,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'edit_entry_test.dart' show memoryBook, lunch, now;
+import 'legacy_book.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
   test('同名账户、收支、监听和归档不跨账本，删除最后一本后仍可记账', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfiNoIsolate;
@@ -27,6 +29,7 @@ void main() {
     final root = await openLedger();
     addTearDown(root.close);
     final shelf = BookShelf(root);
+    await seedLegacyBook(root);
     await shelf.init();
     addTearDown(shelf.close);
     final second = await shelf.create('家用');
@@ -93,10 +96,17 @@ void main() {
     await shelf.change(second, BookChange.delete);
     expect(await File(paths.last).exists(), isFalse);
     expect(await Directory('${paths.last}.images').exists(), isFalse);
-    expect(shelf.firstId, greaterThan(second));
-    await shelf.change(shelf.firstId, BookChange.archive);
-    expect(shelf.activeBooks.length, 1);
-    final fresh = await shelf.store(shelf.firstId);
+    expect(shelf.books, isEmpty);
+    await shelf.init();
+    expect(shelf.firstId, isNull);
+    final newId = await shelf.create('新账本');
+    expect(newId, greaterThan(second));
+    await shelf.change(newId, BookChange.archive);
+    await shelf.init();
+    expect(shelf.activeBooks, isEmpty);
+    expect(shelf.books.single['id'], newId);
+    await shelf.change(newId, BookChange.restore);
+    final fresh = await shelf.store(newId);
     expect((await balances(fresh)).first['balance'], 0);
     await recordEntry(fresh, lunch);
     expect((await balances(fresh)).first['balance'], -2500);
@@ -248,12 +258,19 @@ void main() {
     });
     Future<void> settle() async {
       await tester.pump();
-      for (int i = 0; i < 6; i++) {
+      // 真实 SQLite 和文件删除可能比路由动画更晚结束。
+      for (int i = 0; i < 120; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
         await tester.pump(const Duration(milliseconds: 100));
+        if (i >= 5 &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+          break;
+        }
       }
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpAndSettle();
     }
 
     Future<void> tap(Finder f) async {
@@ -332,6 +349,10 @@ void main() {
     await tap(find.byTooltip('返回'));
     expect(find.text('基础功能'), findsOneWidget);
     await tap(find.text('意见反馈'));
+    for (int i = 0; i < 10 && find.text('反馈类型').evaluate().isEmpty; i++) {
+      await settle();
+    }
+    expect(find.text('反馈类型'), findsOneWidget);
     for (final type in ['问题', '需求', '功能建议', 'Bug']) {
       await tap(find.text(type));
     }
@@ -383,6 +404,13 @@ void main() {
     await tap(find.text('删除'));
     expect(find.text('旅行'), findsNothing);
     expect((await tester.runAsync(() => db.query('entries')))!, hasLength(5));
+    expect(find.text('总资产'), findsOneWidget);
+    await tap(find.byTooltip('账本管理'));
+    await tap(find.text('删除账本'));
+    await tap(find.text('删除'));
+    expect(find.text('暂无账本'), findsOneWidget);
+    expect(find.byTooltip('账本管理'), findsNothing);
+    expect((await tester.runAsync(() => db.query('entries')))!, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     await settle();
   });

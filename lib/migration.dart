@@ -16,56 +16,60 @@ import 'full_backup.dart';
 import 'ui.dart';
 import 'theme.dart';
 
-Future<int?> migrationSheet(BuildContext context, String bookName) =>
-    showModalBottomSheet<int>(
-      context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: paper,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+Future<int?> migrationSheet(
+  BuildContext context,
+  String? bookName, {
+  required bool hasBooks,
+}) => showModalBottomSheet<int>(
+  context: context,
+  useSafeArea: true,
+  showDragHandle: true,
+  isScrollControlled: true,
+  backgroundColor: paper,
+  builder: (ctx) => SafeArea(
+    child: ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(child: label('本地迁移', size: 18, bold: true)),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('关闭'),
-                ),
-              ],
+            Expanded(child: label('本地迁移', size: 18, bold: true)),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
             ),
-            gap(10),
-            for (final (i, (title, hint)) in [
-              ('备份全部账本', '加密保存为 $backupExtension 文件'),
-              ('恢复全部账本', '支持 $backupExtension 和旧版 .qingji'),
-              ('导入旧版 JSON', '只替换「$bookName」'),
-            ].indexed)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Material(
-                  color: bg,
-                  borderRadius: BorderRadius.circular(14),
-                  clipBehavior: Clip.antiAlias,
-                  child: ListTile(
-                    minTileHeight: 74,
-                    subtitle: label(hint, size: 12, color: muted, lines: 1),
-                    trailing: const Icon(
-                      Icons.chevron_right,
-                      color: action,
-                      size: 20,
-                    ),
-                    title: label(title),
-                    onTap: () => Navigator.pop(ctx, i),
-                  ),
-                ),
-              ),
           ],
         ),
-      ),
-    );
+        gap(10),
+        for (final (i, (title, hint)) in [
+          ('备份全部账本', '加密保存为 $backupExtension 文件'),
+          ('恢复全部账本', '支持 $backupExtension 和旧版 .qingji'),
+          ('导入旧版 JSON', '只替换「$bookName」'),
+        ].indexed)
+          if ((i != 0 || hasBooks) && (i != 2 || bookName != null))
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Material(
+                color: bg,
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  minTileHeight: 74,
+                  subtitle: label(hint, size: 12, color: muted, lines: 1),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: action,
+                    size: 20,
+                  ),
+                  title: label(title),
+                  onTap: () => Navigator.pop(ctx, i),
+                ),
+              ),
+            ),
+      ],
+    ),
+  ),
+);
 
 Future<T> _busy<T>(
   BuildContext context,
@@ -369,7 +373,7 @@ Future<T> withMigrationProgress<T>(
 
 Future<bool> _save(
   BookShelf shelf,
-  int active,
+  int? active,
   String password,
   BackupProgress p,
 ) async {
@@ -402,10 +406,19 @@ Future<bool> _save(
   }
 }
 
-Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
-  final name =
-      shelf.books.firstWhere((b) => b['id'] == active)['name'] as String;
-  final choice = await migrationSheet(context, name);
+Future<({int? active})?> migrate(
+  BuildContext context,
+  BookShelf shelf,
+  int? active,
+) async {
+  final name = active == null
+      ? null
+      : shelf.books.firstWhere((b) => b['id'] == active)['name'] as String;
+  final choice = await migrationSheet(
+    context,
+    name,
+    hasBooks: shelf.books.isNotEmpty,
+  );
   if (!context.mounted || choice == null) return null;
   PreparedBackup? backup;
   try {
@@ -431,6 +444,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
     final length = await file.length();
     if (!context.mounted) return null;
     if (legacy) {
+      if (active == null) return null;
       if ((length ?? 0) > backupLimit) {
         message(context, '旧版 JSON 限 20 MB');
         return null;
@@ -451,7 +465,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
         () async => restoreBook(await shelf.store(active), data),
       );
       if (context.mounted) message(context, '已导入「$name」', success: true);
-      return active;
+      return (active: active);
     }
     bool failed = false;
     while (true) {
@@ -496,7 +510,7 @@ Future<int?> migrate(BuildContext context, BookShelf shelf, int active) async {
         success: true,
       );
     }
-    return data.active;
+    return (active: data.active);
   } on MigrationCancelled {
     if (context.mounted) message(context, '已取消，原账本未更改');
   } on FileSystemException {

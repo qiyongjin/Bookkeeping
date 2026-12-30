@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'edit_entry_test.dart' show lunch;
+import 'legacy_book.dart';
 
 void main() {
   test('全部账本加密、验证、撤销、恢复和重启', () async {
@@ -48,6 +49,7 @@ void main() {
     final root = await openLedger();
     addTearDown(root.close);
     final shelf = BookShelf(root);
+    await seedLegacyBook(root);
     await shelf.init();
     addTearDown(shelf.close);
     final id = await shelf.create('旅行计划');
@@ -173,6 +175,23 @@ void main() {
     await remaining.restore(reopened);
     await reopened.init();
     expect(reopened.books.single['id'], id);
+    expect((await balances(await reopened.store(id))).first['balance'], -2500);
+    await reopened.change(id, BookChange.archive);
+    final archiveFile = File('${dir.path}/archived.qi');
+    await exportAll(
+      reopened,
+      null,
+      password,
+    ).cast<List<int>>().pipe(archiveFile.openWrite());
+    await reopened.change(id, BookChange.delete);
+    expect(reopened.books, isEmpty);
+    final archived = await prepareBackup(archiveFile.openRead(), password);
+    expect(archived.active, isNull);
+    await archived.restore(reopened);
+    await reopened.init();
+    expect(reopened.firstId, isNull);
+    expect((await reopened.archives()).single['id'], id);
+    await reopened.change(id, BookChange.restore);
     expect((await balances(await reopened.store(id))).first['balance'], -2500);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

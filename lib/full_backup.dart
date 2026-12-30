@@ -19,10 +19,11 @@ Uint8List _line(Object value) => utf8.encode('${jsonEncode(value)}\n');
 // 每次只从 SQLite 读取一批，图片单独读取，避免整本账同时展开。
 Stream<List<int>> _snapshot(
   BookShelf shelf,
-  int active,
+  int? active,
   BackupProgress tracker,
 ) async* {
   final books = shelf.books;
+  _check(_validSelection(books, active));
   // 图片远大于常规流水，进度按处理工作量估算。
   const photoWeight = 1000;
   int total = 0, photos = 0, done = 0, images = 0, index = 0;
@@ -83,7 +84,7 @@ Stream<List<int>> _snapshot(
 
 Stream<Uint8List> exportAll(
   BookShelf shelf,
-  int active,
+  int? active,
   String password, {
   BackupProgress? progress,
 }) {
@@ -107,7 +108,7 @@ Future<void> _removeStores(List<RowData> books) async {
 class PreparedBackup {
   PreparedBackup._(this.books, this.active);
   final List<RowData> books;
-  final int active;
+  final int? active;
   int entries = 0, photos = 0;
   bool _finished = false;
 
@@ -144,6 +145,12 @@ class PreparedBackup {
   }
 }
 
+bool _validSelection(List<RowData> books, int? active) {
+  if (books.isEmpty) return false;
+  if (active == null) return books.every((b) => b['archived'] == 1);
+  return books.any((b) => b['id'] == active && b['archived'] == 0);
+}
+
 void _check(bool ok) {
   if (!ok) throw const FormatException('备份内容无效');
 }
@@ -162,7 +169,7 @@ Future<PreparedBackup> prepareBackup(
     _check(await input.moveNext());
     final header = jsonDecode(input.current) as RowData;
     _check(header['schema'] == 3 || header['schema'] == ledgerVersion);
-    final active = header['active'] as int;
+    final active = header['active'] as int?;
     final generation = randomBytes(16)
         .map((x) => x.toRadixString(16).padLeft(2, '0'))
         .join();
@@ -182,7 +189,7 @@ Future<PreparedBackup> prepareBackup(
       _check(budget == null || (budget is int && budget >= 0));
       books.add({..._metadata(item), 'storage': generation});
     }
-    _check(books.any((b) => b['id'] == active && b['archived'] == 0));
+    _check(_validSelection(books, active));
     prepared = PreparedBackup._(books, active);
     Stream<List<RowData>> chunks(String table) async* {
       while (await input.moveNext()) {

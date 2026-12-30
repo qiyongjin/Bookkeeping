@@ -17,8 +17,10 @@ class BookShelf {
   final _stores = <int, Future<Database>>{};
   List<RowData> books = [];
   Iterable<RowData> get activeBooks => books.where((b) => b['archived'] != 1);
-  int get firstId => activeBooks.first['id'] as int;
+  int? get firstId => activeBooks.firstOrNull?['id'] as int?;
   Future<void> init() async {
+    final legacy = (await root.rawQuery('PRAGMA table_info(local_books)'))
+        .isEmpty;
     await root.execute(
       '''CREATE TABLE IF NOT EXISTS local_books(
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
@@ -38,9 +40,15 @@ class BookShelf {
         'ALTER TABLE local_books ADD COLUMN archived INTEGER NOT NULL DEFAULT 0',
       );
     }
-    await root.execute(
-      "INSERT INTO local_books(id,name) SELECT 0,'总资产' WHERE NOT EXISTS (SELECT 1 FROM local_books)",
-    );
+    // 仅接回早期单账本版本的实际数据。空目录在重启后仍为空。
+    if (legacy) {
+      await root.execute(
+        """INSERT INTO local_books(id,name) SELECT 0,'总资产'
+        WHERE EXISTS (SELECT 1 FROM entries) OR EXISTS (SELECT 1 FROM templates)
+        OR EXISTS (SELECT 1 FROM account_options)
+        OR EXISTS (SELECT 1 FROM accounts WHERE opening<>0 OR name NOT IN ('微信零钱','支付宝','现金'))""",
+      );
+    }
     await read();
   }
 
@@ -186,20 +194,6 @@ class BookShelf {
           whereArgs: [id],
         );
       }
-      if ((await tx.query(
-        'local_books',
-        where: 'archived=0',
-        limit: 1,
-      )).isEmpty) {
-        final names = (await tx.query('local_books'))
-            .map((b) => b['name'])
-            .toSet();
-        var name = '日常账本';
-        for (var n = 2; names.contains(name); n++) {
-          name = '日常账本 $n';
-        }
-        await tx.insert('local_books', {'name': name});
-      }
     });
     await read();
     if (!deleting) return;
@@ -294,7 +288,7 @@ class BooksPage extends StatefulWidget {
     required this.create,
   });
   final BookShelf shelf;
-  final int activeId;
+  final int? activeId;
   final Future<void> Function(int id, int page) enter;
   final Future<void> Function(int id, BookChange change, String? year) manage;
   final Future<void> Function() refresh, create;
@@ -328,22 +322,15 @@ class _BooksPageState extends State<BooksPage> {
       });
       if (year == null || !mounted) return;
     }
-    final fallback =
-        book['archived'] != 1 && widget.shelf.activeBooks.length == 1
-        ? '将自动新建空白账本。'
-        : '';
     final (action, detail) = switch (operation) {
-      BookChange.archive => ('归档', '「$name」将暂停定时和自动记账，可在「已归档」中恢复。$fallback'),
+      BookChange.archive => ('归档', '「$name」将暂停定时和自动记账，可在「已归档」中恢复。'),
       BookChange.restore => ('恢复', '恢复「$name」。归档期间的定时任务不补记，通知监听需重新开启。'),
       BookChange.archiveYear => (
         '归档',
         '「$name」$year 年现有流水将移出日常列表和财报。账户余额不变，随时可恢复。',
       ),
       BookChange.restoreYear => ('恢复', '将 $year 年归档流水放回「$name」，账户余额不变。'),
-      BookChange.delete => (
-        '删除',
-        '永久删除「$name」及其账户、所有年份的流水、图片和模板，无法撤销。建议先备份。$fallback',
-      ),
+      BookChange.delete => ('删除', '永久删除「$name」及其账户、所有年份的流水、图片和模板，无法撤销。建议先备份。'),
     };
     if (await confirm(context, detail, action: action) && mounted) {
       await widget.manage(id, operation, year);
@@ -443,7 +430,9 @@ class _BooksPageState extends State<BooksPage> {
         ? '没有匹配的账本'
         : index == 2
         ? '暂未参与其他账本'
-        : '暂无我创建的账本';
+        : index == 1
+        ? '暂无我创建的账本'
+        : '暂无账本';
     return Column(
       children: [
         Row(
@@ -558,27 +547,37 @@ class _BooksPageState extends State<BooksPage> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      label('下拉刷新全部账本', color: muted, size: 12),
-                      TextButton(
-                        onPressed: () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => BookComparison(widget.shelf),
+                  if (widget.activeId == null && index == 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 56, bottom: 8),
+                      child: Center(child: glyph('bookopen', 48, action)),
+                    )
+                  else if (widget.activeId != null)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        label('下拉刷新全部账本', color: muted, size: 12),
+                        TextButton(
+                          onPressed: () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BookComparison(widget.shelf),
+                            ),
                           ),
+                          child: const Text('跨账本报表'),
                         ),
-                        child: const Text('跨账本报表'),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   if (items.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(20),
                       child: Center(
                         child: label(
-                          emptyText,
+                          widget.activeId == null &&
+                                  index == 0 &&
+                                  widget.shelf.books.isNotEmpty
+                              ? '账本均已归档，可在「已归档」中恢复'
+                              : emptyText,
                           color: LedgerColors.emptyText,
                           size: 14,
                         ),
